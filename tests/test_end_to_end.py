@@ -35,11 +35,20 @@ def test_drill_is_reproducible(drill, models, tmp_path):
 def test_drill_accepts_external_csv(models, tmp_path):
     fires, quakes = tmp_path / "f.csv", tmp_path / "q.csv"
     fires.write_text("latitude,longitude,acq_date,acq_time,frp\n10,10,2026-08-20,0400,5\n")
-    quakes.write_text("time,latitude,longitude,depth,mag\n2026-01-01T00:00Z,45.2,-30.0,9,4.0\n")
+    quakes.write_text("time,latitude,longitude,depth,mag\n2026-01-01T00:00Z,45.2,-30.0,9,4.0\n"
+                      "2026-01-02T00:00Z,,-30.0,9,5.0\n")  # no latitude: cannot be drawn
     state = run_scenario(models, tmp_path / "run", 7, fires, quakes)
     assert state["wildfire"]["mean_burned_km2"] == 0  # the only hotspot is outside the basin
     layer = json.loads((tmp_path / "run/layers/catalogue.geojson").read_text())
-    assert layer["features"][0]["properties"]["magnitude"] == 4.0
+    assert [f["properties"]["magnitude"] for f in layer["features"]] == [4.0]
+
+
+def test_failed_run_does_not_leave_the_last_result_on_show(models, tmp_path):
+    run_scenario(models, tmp_path, seed=7)
+    with pytest.raises(AttributeError):
+        run_scenario({**models, "magnitude": None}, tmp_path, seed=7)
+    with pytest.raises(FileNotFoundError):
+        create_app(tmp_path)
 
 
 def test_pages_and_headers(client):

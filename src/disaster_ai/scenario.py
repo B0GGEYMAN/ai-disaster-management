@@ -14,7 +14,7 @@ from scipy.spatial import ConvexHull
 
 from .config import BANKFULL_M, LEVELS, SEED
 from .decision.cap import Alert, Area, check, to_xml
-from .decision.fusion import TownRisk
+from .decision.fusion import TownRisk, level_from_probability
 from .decision.resources import plan_resources
 from .decision.routing import blocked_reason, plan_evacuation
 from .ingestion.bus import LocalBus
@@ -45,6 +45,11 @@ FIRE_HOURS = 12
 PASS_HOURS = 12  # satellite pass after NOW, for verification
 WIND_TO_DEG = 330.0
 WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
+# Age in hours at which a sensor counts as silent. Seismometers only speak when they pick a wave.
+# Rain: the shortest totals the flood model reads cover 1 h and 3 h. Once three hours are missing at
+# every gauge both are empty, and the model takes a storm for dry weather.
+MAX_AGE_H = {"river": 6, "rain": 2, "weather": 24}
+FROZEN_READINGS = 12  # a live river gauge jitters, so this many equal values mean a stuck one
 LAYERS = ("river", "roads", "flood_forecast", "flood_observed", "fire_spread", "burned_observed",
           "epicentre", "catalogue")
 
@@ -98,35 +103,63 @@ def _corrupt(readings: list[Reading], seed: int) -> list[str]:
 
 # --- layer 4: rebuild model inputs from the store -------------------------------------------
 
+def _unusable_sensors(store: Store) -> dict[str, str]:
+    """Sensors with no trustworthy recent reading: id -> 'silent' or 'frozen'."""
+    out = {}
+    for s in demo_region().stations.values():
+        if s.kind not in MAX_AGE_H:
+            continue
+        oldest = NOW.timestamp() - MAX_AGE_H[s.kind] * 3600
+        recent = [store.latest(s.id, v, FROZEN_READINGS) for v in s.variables]
+        if any(not rows or rows[-1]["time"] < oldest for rows in recent):
+            out[s.id] = "silent"
+        elif s.kind == "river" and len(recent[0]) == FROZEN_READINGS \
+                and len({r["value"] for r in recent[0]}) == 1:
+            out[s.id] = "frozen"
+    return out
+
+
 def _hydro_from_store(store: Store) -> pd.DataFrame:
+    """Hourly table up to NOW; a reading counts for the nearest full hour."""
     cols = {"stage_m": store.series("RIVER-1", "stage_m")}
     cols |= {f"rain_{k}_mm": store.series(f"RAIN-{k.upper()}", "rain_mm") for k in "abc"}
     index = pd.date_range(NOW - pd.Timedelta(hours=HYDRO_HOURS - 1), NOW, freq="h", name="time")
-    return pd.DataFrame(cols).reindex(index)
+    hydro = pd.DataFrame({c: s.groupby(s.index.round("h")).last() for c, s in cols.items()})
+    hydro = hydro.reindex(index)
+    # The model takes an empty newest hour for a dry one. While every gauge is late, but not yet
+    # silent, assume that it still rains as last reported.
+    rain = [c for c in cols if c != "stage_m"]
+    last = hydro[rain].last_valid_index()
+    hydro.loc[last:, rain] = hydro.loc[last:, rain].ffill()
+    return hydro
 
 
 def _fire_from_store(store: Store) -> pd.DataFrame:
+    """One row per zone and day up to today, also for days on which a station was silent."""
     attrs = zone_attributes(demo_region())
+    days = pd.date_range(end=NOW.normalize(), periods=FIRE_DAYS + 1, freq="D", name="date")
     parts = []
     for zone, a in attrs.iterrows():
         cols = {c: store.series(f"WX-{zone}", "rain_day_mm" if c == "rain_mm" else c)
                 for c in WEATHER}
-        part = pd.DataFrame(cols)
-        part["date"], part["zone"] = part.index.normalize(), zone
+        daily = {c: s.groupby(s.index.normalize()).last() for c, s in cols.items()}
+        part = pd.DataFrame(daily).reindex(days).reset_index()
+        part["zone"] = zone
         part["wildland"], part["dist_town_km"] = a["wildland"], a["dist_town_km"]
         parts.append(part)
     return fire_features(pd.concat(parts, ignore_index=True))
 
 
 def _picks_from_store(store: Store) -> list[Pick]:
+    """Picks for which all five values arrived; they belong together by their time stamp."""
     picks = []
     for i in range(len(STATIONS_XY)):
-        rows = {v: store.latest(f"SEIS-{i + 1}", v)
-                for v in ("p_pick", "p_delay", "pv1", "pv2", "pv3")}
-        for ratio, delay, *pv in zip(*rows.values()):
-            t = ratio["time"] - NOW.timestamp()
-            picks.append(Pick(i, t, t + delay["value"], ratio["value"],
-                              tuple(v["value"] for v in pv)))
+        values = [{r["time"]: r["value"] for r in store.latest(f"SEIS-{i + 1}", v)}
+                  for v in ("p_pick", "p_delay", "pv1", "pv2", "pv3")]
+        for time in sorted(set.intersection(*map(set, values))):
+            ratio, delay, *pv = (v[time] for v in values)
+            t = time - NOW.timestamp()
+            picks.append(Pick(i, t, t + delay, ratio, tuple(pv)))
     return picks
 
 
@@ -156,9 +189,14 @@ _ADVICE = {
 }
 
 
-def _alerts(region, risks, polygons, seed) -> list[Alert]:
+_NO_ROUTE = {"flood": "Go to an upper floor or high ground and wait to be collected.",
+             "wildfire": "Go to a solid building or open bare ground and wait to be collected."}
+
+
+def _alerts(region, risks, polygons, seed, routes) -> list[Alert]:
     """One message per (hazard, level) listing all towns at that level."""
     places = region.places
+    cut_off = {r.town for r in routes if r.shelter is None}
     alerts = []
     for hazard, advice in _ADVICE.items():
         for level in (3, 2, 1):
@@ -171,15 +209,22 @@ def _alerts(region, risks, polygons, seed) -> list[Alert]:
                 lon, lat = to_lonlat(places[r.town].x, places[r.town].y, region.grid)
                 circles.append((float(lat), float(lon), 2.0))
             hours = 1 if hazard == "earthquake" else 12
+            top = np.max([r.probabilities[hazard] for r in hit])  # NaN if any is unknown
+            instruction = advice[3 - level]
+            stuck = [places[r.town].name for r in hit if r.town in cut_off]
+            if level == 3 and hazard in _NO_ROUTE and stuck:
+                # "the marked route" does not exist for these towns
+                instruction = "" if len(stuck) == len(hit) else instruction + " "
+                instruction += f"{', '.join(stuck)}: no safe road is known. {_NO_ROUTE[hazard]}"
             alerts.append(Alert(
                 identifier=f"DEMO-{NOW:%Y%m%dT%H%M}-{seed}-{hazard}-{level}", hazard=hazard,
                 level=level, sent=NOW.to_pydatetime(),
                 expires=NOW.to_pydatetime() + timedelta(hours=hours),
                 headline=f"EXERCISE: {hazard} {LEVELS[level].lower()} for {names}",
                 description=" ".join(f"{places[r.town].name}: {r.notes[hazard]}" for r in hit),
-                instruction=advice[3 - level],
+                instruction=instruction,
                 area=Area(names, circles, polygons.get(hazard, []) if level == 3 else []),
-                parameters={"maxProbability": f"{max(r.probabilities[hazard] for r in hit):.2f}"},
+                parameters={"maxProbability": "unknown" if np.isnan(top) else f"{top:.2f}"},
             ))
     return alerts
 
@@ -190,7 +235,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     out = Path(out_dir)
     (out / "layers").mkdir(parents=True, exist_ok=True)
     (out / "cap").mkdir(exist_ok=True)
-    for old in (*out.glob("cap/*.xml"), *out.glob("layers/*.geojson"), out / "drill.sqlite"):
+    for old in (out / "state.json", *out.glob("cap/*.xml"), *out.glob("layers/*.geojson"),
+                out / "drill.sqlite"):
         old.unlink(missing_ok=True)
     region = demo_region()
     places = region.places
@@ -209,25 +255,35 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     service.flush()
 
     # 4 processing
+    unusable = _unusable_sensors(store)
     hydro, fire = _hydro_from_store(store), _fire_from_store(store)
     today = fire[fire["date"] == NOW.normalize()].set_index("zone")
 
+    def none_usable(kind: str) -> bool:
+        return all(s.id in unusable for s in region.stations.values() if s.kind == kind)
+
     # 5 intelligence: flood
-    stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1])
+    stage_known = "RIVER-1" not in unusable
+    stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1]) if stage_known else np.nan
+    # A forecast needs the river level and at least one of the rain gauges.
+    flood_known = stage_known and not none_usable("rain")
     forecasts = []
-    for lead in models["flood"].leads:
+    for lead in models["flood"].leads if flood_known else ():
         mid = float(models["flood"].predict(hydro, lead)[-1])
         low, high = (float(v[-1]) for v in models["flood"].predict_interval(hydro, lead))
         actual = float(hydro_true["stage_true"].loc[NOW + pd.Timedelta(hours=lead)])
         forecasts.append({"lead_h": lead, "p10": min(low, mid), "mid": mid, "p90": max(high, mid),
                           "simulated_outcome": actual})
-    crest = max(forecasts, key=lambda f: f["mid"])
-    high_stage = max(f["p90"] for f in forecasts)
-    flood_likely = inundation(region.hand, region.river, crest["mid"], BANKFULL_M)
+    # The present level counts too: behind the crest it is higher than any forecast.
+    likely_stage = max([stage_now, *(f["mid"] for f in forecasts)])
+    high_stage = max([stage_now, *(f["p90"] for f in forecasts)])
+    flood_likely = inundation(region.hand, region.river, likely_stage, BANKFULL_M)
     flood_possible = inundation(region.hand, region.river, high_stage, BANKFULL_M)
+    flood_now = inundation(region.hand, region.river, stage_now, BANKFULL_M)
 
     # 5 intelligence: wildfire
-    ignition_p = models["fire"].predict(today.reset_index())
+    fire_known = not none_usable("weather")
+    ignition_p = models["fire"].predict(today.reset_index()) if fire_known else ()
     hotspots = [FIRE_AT]
     if hotspots_csv:
         table = load_csv(hotspots_csv, "firms_hotspots")
@@ -237,9 +293,10 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     ignition = np.zeros_like(region.river)
     for x, y in hotspots:
         ignition[region.cell(x, y)] = True
-    wind = float(today.loc["Z02", "wind_kmh"])
+    wind = float(today.loc["Z02", "wind_kmh"]) if fire_known else np.nan
+    # Without weather the spread is unknown: 0 hours leave only the cells that burn now.
     burn_p = simulate_spread(region.fuel, region.dem, ignition, wind, WIND_TO_DEG,
-                             FIRE_HOURS, seed=seed).mean(axis=0)
+                             FIRE_HOURS if fire_known else 0, seed=seed).mean(axis=0)
 
     # 5 intelligence: earthquake
     estimate = early_warning(_picks_from_store(store), STATIONS_XY, models["magnitude"])
@@ -247,8 +304,9 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     # 1 and 4 again: a satellite pass after the event, used only to verify the forecast
     later = float(hydro_true["stage_true"].loc[NOW + pd.Timedelta(hours=PASS_HOURS)])
     wet_truth = inundation(region.hand, region.river, later, BANKFULL_M)
-    burn_truth = simulate_spread(region.fuel, region.dem, ignition, wind, WIND_TO_DEG, PASS_HOURS,
-                                 members=1, seed=seed + 9)[0]
+    true_wind = float(fire_true.loc[fire_true["zone"] == "Z02", "wind_kmh"].iloc[-1])
+    burn_truth = simulate_spread(region.fuel, region.dem, ignition, true_wind, WIND_TO_DEG,
+                                 PASS_HOURS, members=1, seed=seed + 9)[0]
     pre = simulate_tile(region, seed=seed + 1)
     post = simulate_tile(region, wet_truth, burn_truth, seed=seed + 2)
     wet_seen = flood_extent(post, region.river, None)
@@ -256,18 +314,26 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     seen = np.isfinite(post["green"]) & np.isfinite(pre["green"])
 
     # 6 decision
+    levels = [(f["p10"], f["mid"], f["p90"]) for f in forecasts]
+    levels += [(stage_now,) * 3] if stage_known else []
     risks = []
     for t in region.towns:
         near = region.disc(t.x, t.y, 0.75)
         ground = float(np.quantile(region.hand[near], 0.2))
-        flood_p = max(exceedance_probability(f["p10"], f["mid"], f["p90"], BANKFULL_M + ground)
-                      for f in forecasts)
+        flood_p = max([exceedance_probability(*level, BANKFULL_M + ground) for level in levels],
+                      default=np.nan)
+        if not flood_known and level_from_probability(flood_p) == 0:
+            flood_p = np.nan  # dry now, but nobody can say for how long
         fire_p = float(burn_p[near].max())
+        if not fire_known and level_from_probability(fire_p) == 0:
+            fire_p = np.nan  # not burning now, but nobody can say for how long
         probs = {"flood": flood_p, "wildfire": fire_p, "earthquake": 0.0}
         notes = {
-            "flood": f"{flood_p:.0%} chance of water in low parts of town within 12 h.",
-            "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h.",
-            "earthquake": "No event detected.",
+            "flood": f"{flood_p:.0%} chance of water in low parts of town within 12 h."
+            if np.isfinite(flood_p) else "No usable river or rain readings: flood risk unknown.",
+            "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h."
+            if np.isfinite(fire_p) else "No usable weather readings: wildfire risk unknown.",
+            "earthquake": "No event detected. Silent seismometers would look the same.",
         }
         if estimate:
             r = float(np.sqrt((t.x - estimate.x) ** 2 + (t.y - estimate.y) ** 2 + estimate.depth**2))
@@ -282,14 +348,17 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         risks.append(TownRisk(t.id, probs, notes))
 
     fire_zone = burn_p >= 0.1
-    depth = max(high_stage - BANKFULL_M, 0.0)
+    # Without a forecast no bridge can be called safe.
+    depth = max(high_stage - BANKFULL_M, 0.0) if flood_known else np.inf
+    depth_now = max(stage_now - BANKFULL_M, 0.0) if stage_known else np.inf
     leave = [(places[r.town], r.score) for r in risks
              if max(r.hazard_levels["flood"], r.hazard_levels["wildfire"]) >= 2]
-    routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth)
+    routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth,
+                             now=(flood_now, ignition, depth_now))
     population = {t.id: t.population for t in region.towns}
     resources = plan_resources(risks, population)
     polygons = {"flood": _hull(flood_likely, region), "wildfire": _hull(fire_zone, region)}
-    alerts = _alerts(region, risks, polygons, seed)
+    alerts = _alerts(region, risks, polygons, seed, routes)
     for a in alerts:
         xml = to_xml(a)
         if problems := check(xml):
@@ -314,7 +383,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "roads": roads,
         "flood_forecast": [
             geojson.mask(flood_possible, {"kind": "possible", "stage_m": round(high_stage, 2)}),
-            geojson.mask(flood_likely, {"kind": "likely", "stage_m": round(crest["mid"], 2)})],
+            geojson.mask(flood_likely, {"kind": "likely", "stage_m": round(likely_stage, 2)})]
+        if stage_known else [],
         "flood_observed": [geojson.mask(wet_seen, {"method": "NDWI, Otsu threshold"})],
         "fire_spread": [geojson.mask(burn_p >= p, {"min_probability": p}) for p in (0.1, 0.5)],
         "burned_observed": [geojson.mask(burn_seen, {"method": "dNBR >= 0.27"})],
@@ -325,10 +395,11 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     }
     if quakes_csv:
         table = load_csv(quakes_csv, "usgs_quakes")
+        table = table.dropna(subset=["longitude", "latitude", "mag"])
         x, y = to_xy(table["longitude"], table["latitude"], region.grid)
         layers["catalogue"] = [
             geojson.point(a, b, {"magnitude": float(m), "time": str(t)})
-            for a, b, m, t in zip(x, y, table["mag"], table["time"]) if np.isfinite(m)]
+            for a, b, m, t in zip(x, y, table["mag"], table["time"])]
     for name, features in layers.items():
         geojson.write(out / "layers" / f"{name}.geojson", features)
 
@@ -337,12 +408,16 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "quick_models": bool(models["meta"]["quick"]),
         "ingestion": {"messages": len(messages), "counts": service.counts,
                       "stored": store.count()},
-        "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now, "forecasts": forecasts,
+        "sensors_without_data": unusable,
+        "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now if stage_known else None,
+                  "forecasts": forecasts,
                   "outcome": [[t.timestamp(), round(float(v), 2)] for t, v in
                               hydro_true["stage_true"].loc[NOW:].items()]},
         "wildfire": {
-            "hours": FIRE_HOURS, "wind_kmh": wind, "wind_to_deg": WIND_TO_DEG,
-            "mean_burned_km2": round(float(burn_p.sum()) * region.grid.cell_km**2, 1),
+            "hours": FIRE_HOURS, "wind_kmh": wind if fire_known else None,
+            "wind_to_deg": WIND_TO_DEG,
+            "mean_burned_km2": round(float(burn_p.sum()) * region.grid.cell_km**2, 1)
+            if fire_known else None,
             "zones": [{"zone": z, "fwi": round(float(r.fwi), 1), "class": danger_class(r.fwi),
                        "ignition_probability": round(float(p), 3)}
                       for (z, r), p in zip(today.iterrows(), ignition_p)]},
@@ -359,7 +434,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
             "map_iou": {"flood": round(iou(wet_truth, wet_seen, seen), 3),
                         "burned": round(iou(burn_truth & ~wet_truth, burn_seen, seen), 3)},
             "forecast_iou": {"flood_likely": round(iou(wet_seen, flood_likely, seen), 3),
-                             "flood_possible": round(iou(wet_seen, flood_possible, seen), 3)}},
+                             "flood_possible": round(iou(wet_seen, flood_possible, seen), 3)}
+            if flood_known else None},
         "towns": [{**r.as_dict(), "name": places[r.town].name,
                    "population": places[r.town].population} for r in risks],
         "routes": [r.as_dict() for r in routes],
@@ -367,7 +443,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "resources": resources,
         "alerts": len(alerts),
     }
-    (out / "state.json").write_text(json.dumps(state, indent=2), "utf-8")
+    (out / "state.json").write_text(json.dumps(state, indent=2, allow_nan=False), "utf-8")
     return state
 
 
@@ -375,39 +451,50 @@ def format_state(state: dict) -> str:
     """Short text summary for the terminal."""
     names = {t["town"]: t["name"] for t in state["towns"]}
     ing = state["ingestion"]
+    river = state["flood"]["stage_now_m"]
     lines = [f"EXERCISE at {state['now']} (simulated data, seed {state['seed']})",
              f"ingestion: {ing['messages']} messages, {ing['stored']} stored, "
              f"rejected {({k: v for k, v in ing['counts'].items() if k != 'accepted'})}",
-             f"river now {state['flood']['stage_now_m']:.2f} m, "
+             f"river now {'unknown' if river is None else f'{river:.2f} m'}, "
              f"bankfull {state['flood']['bankfull_m']:.1f} m"]
+    if state["sensors_without_data"]:
+        lines.append("no usable data from: " + ", ".join(
+            f"{s} {why}" for s, why in state["sensors_without_data"].items()))
+    if not state["flood"]["forecasts"]:
+        lines.append("  no forecast: flood risk unknown")
     for f in state["flood"]["forecasts"]:
         lines.append(f"  +{f['lead_h']:>2} h: {f['mid']:.2f} m (80% {f['p10']:.2f}-{f['p90']:.2f}), "
                      f"simulated outcome {f['simulated_outcome']:.2f} m")
     w = state["wildfire"]
-    worst = max(w["zones"], key=lambda z: z["fwi"])
-    lines.append(f"wildfire: highest FWI {worst['fwi']} ({worst['class']}) in {worst['zone']}; "
-                 f"mean modelled burn {w['mean_burned_km2']} km2 in {w['hours']} h")
+    if w["zones"]:
+        worst = max(w["zones"], key=lambda z: z["fwi"])
+        lines.append(f"wildfire: highest FWI {worst['fwi']} ({worst['class']}) in {worst['zone']}; "
+                     f"mean modelled burn {w['mean_burned_km2']} km2 in {w['hours']} h")
+    else:
+        lines.append("wildfire: no usable weather readings, risk unknown")
     q = state["earthquake"]
-    lines.append("earthquake: no event" if q is None else
+    lines.append("earthquake: no event detected; silent seismometers would look the same"
+                 if q is None else
                  f"earthquake: M{q['magnitude']:.1f} estimated (true {q['true_magnitude']}), "
                  f"epicentre off by {q['epicentre_error_km']} km, alert {q['alert_delay_s']} s "
                  "after origin")
     lines.append(f"{'town':<12}{'level':<10}{'flood':>7}{'fire':>7}{'quake':>7}{'score':>7}")
     for t in state["towns"]:
-        p = t["probabilities"]
-        lines.append(f"{t['name']:<12}{t['level_name']:<10}{p['flood']:7.2f}{p['wildfire']:7.2f}"
-                     f"{p['earthquake']:7.2f}{t['score']:7.2f}")
+        p = [f"{'?':>7}" if v is None else f"{v:7.2f}" for v in t["probabilities"].values()]
+        lines.append(f"{t['name']:<12}{t['level_name']:<10}{''.join(p)}{t['score']:7.2f}")
     for r in state["routes"]:
         early = ", before impact only" if r["starts_in_hazard"] else ""
         goal = (f"{' > '.join(r['path'])} ({r['km']} km, {r['minutes']} min{early})" if r["shelter"]
-                else "NO ROAD ROUTE: needs another plan")
+                else "NO ROOM in any shelter it can reach: needs another plan"
+                if r["reason"] == "shelters_full" else "NO ROAD ROUTE: needs another plan")
         lines.append(f"evacuate {names[r['town']]}: {goal}")
     for p in state["resources"]:
         lines.append(f"{p['unit']}: " + (", ".join(
             f"{names[t]} {n}" for t, n in p["allocation"].items()) or "none needed"))
     v = state["verification"]
-    lines.append(f"check against satellite pass +{v['hours_after']} h: flood extent IoU "
-                 f"{v['forecast_iou']['flood_likely']:.2f} (likely), "
-                 f"{v['forecast_iou']['flood_possible']:.2f} (possible)")
+    if v["forecast_iou"]:
+        lines.append(f"check against satellite pass +{v['hours_after']} h: flood extent IoU "
+                     f"{v['forecast_iou']['flood_likely']:.2f} (likely), "
+                     f"{v['forecast_iou']['flood_possible']:.2f} (possible)")
     lines.append(f"{state['alerts']} CAP alerts, {state['roads_closed']} roads closed")
     return "\n".join(lines)

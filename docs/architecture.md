@@ -78,7 +78,25 @@ flowchart TB
   model can be replaced without touching alerts or routing.
 - **Roads are judged against the pessimistic extent** (90th percentile flood, 10% fire
   probability). A town may still use roads within 1.2 km of itself, because it leaves before the
-  hazard arrives. These legs are marked "before impact only".
+  hazard arrives. These legs are marked "before impact only". Fire and water that are already there
+  close a road everywhere. A bridge deck spans the river only; the road that leads to it must be dry.
+- **No data is not "Normal".** A risk that cannot be judged is `null` in the state, "no data" on the
+  dashboard and Advisory for every town. The state, the terminal and the dashboard name the sensors
+  without usable data.
+  - *Flood* is unknown if the river gauge is silent for more than 6 h or shows the same value 12 times, or
+    if all rain gauges are silent for more than 2 h. No bridge counts as open then. Up to those 2 h, the
+    last reported rain is assumed to go on.
+  - A river that is really steady can look like a frozen gauge. The simulated gauge has 3 cm of noise, so
+    it never does. A real gauge that rounds to 1 cm may repeat a value for 12 h in dry weather: on the
+    simulated river, in 5% of all hours with 3 mm of noise and in 42% without any. The result is an
+    Advisory too many. `FROZEN_READINGS` in `scenario.py` has to be raised for such a gauge.
+  - *Wildfire* is unknown if every weather station has been silent for more than 24 h. Routes then avoid
+    only what burns now, because the spread cannot be modelled. If some stations report, a silent one
+    takes their mean for that day.
+  - *Earthquake* cannot be treated this way. Seismometers only send picks, so eight dead ones look like a
+    quiet day. The town notes, the terminal and the dashboard say so.
+  - What is there now still counts: a town that is under water at the measured river level, or that has a
+    fire in it, stays at Warning.
 - **Every CAP message has status `Exercise`.** There is no code path that sends one as `Actual`.
 
 ## REST API
@@ -98,7 +116,20 @@ All endpoints are read-only `GET`. Errors are JSON with a 4xx code.
 ## Using recorded data
 
 `ingestion/csv_loader.py` checks each file against a schema and rejects missing columns, bad types and
-implausible values. Times are read as UTC. Extra columns are ignored.
+implausible values. Times are read as UTC unless they carry an offset. Extra columns and
+blank rows are ignored. Empty weather cells take the mean of the other zones for that day.
+
+Some files that look usable are refused, with the reason, because they would be misread:
+
+- river records whose rows are not whole hours apart, such as half-hourly data: sum the rain and average
+  the stage per hour first;
+- rain above 200 mm in one hour, the same limit as for live readings (9999 often means "missing");
+- rows with more fields than the header, as R's `write.table` writes with row names: use
+  `row.names = FALSE`;
+- rows without a time.
+
+Flood and fire records must be long enough for the time split:
+about 73 and 75 days at least, and far more to be of any use.
 
 | File | Columns | Used by |
 |---|---|---|

@@ -5,10 +5,13 @@ import pytest
 from disaster_ai.config import VP_KMS
 from disaster_ai.intelligence import earthquake as eq
 from disaster_ai.intelligence import metrics
-from disaster_ai.intelligence.flood import exceedance_probability, time_split
+from disaster_ai.intelligence.flood import FloodForecaster, exceedance_probability, time_split
 from disaster_ai.intelligence.spread import simulate_spread
+from disaster_ai.intelligence.wildfire import IgnitionModel
 from disaster_ai.region import FOREST, WATER
+from disaster_ai.sensing.hydrology import simulate_hydrology
 from disaster_ai.sensing.seismic import FS, STATIONS_XY, Quake, simulate_waveforms
+from disaster_ai.sensing.weather import simulate_fire_weather
 
 
 def test_scores_on_known_values():
@@ -39,6 +42,13 @@ def test_flood_event_scores():
 def test_time_split_is_ordered_and_purged():
     a, b, c = time_split(1000, 50)
     assert (a.stop, b.start, b.stop, c.start, c.stop) == (600, 650, 800, 850, 1000)
+
+
+def test_training_says_when_the_record_is_too_short():
+    with pytest.raises(ValueError, match="1700 hourly rows are too few"):
+        FloodForecaster().fit(simulate_hydrology(1700, 1))
+    with pytest.raises(ValueError, match="60 days of fire weather are too few"):
+        IgnitionModel().fit(simulate_fire_weather(60, 1))
 
 
 def test_flood_model(models, report):
@@ -107,6 +117,15 @@ def test_location_survives_a_stray_pick():
     assert np.hypot(loc.x + 5, loc.y - 30) < 2 and loc.origin == pytest.approx(10, abs=0.4)
     assert 3 not in loc.used
     assert eq.locate(picks[:3], STATIONS_XY) is None
+
+
+def test_one_faulty_station_cannot_raise_an_alarm(models):
+    """Four picks that agree must come from four stations."""
+    repeats = [eq.Pick(2, 10 + i / 10, 10.2 + i / 10, 9, (500, 500, 500)) for i in range(20)]
+    assert eq.early_warning(repeats, STATIONS_XY, models["magnitude"]) is None
+    real = [p for p in _picks(-5, 30, 11, 10) if p.station != 2]
+    est = eq.early_warning(real + repeats, STATIONS_XY, models["magnitude"])
+    assert np.hypot(est.x + 5, est.y - 30) < 2 and est.n_stations == 4
 
 
 def test_magnitude_relation_recovers_known_coefficients():

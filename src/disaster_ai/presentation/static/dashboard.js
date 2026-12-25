@@ -4,7 +4,7 @@
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const LEVEL_COLOURS = ["--normal", "--advisory", "--watch", "--warning"].map(css);
-const pct = (p) => (p < 0.005 ? "0%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
+const pct = (p) => (p === null ? "no data" : p < 0.005 ? "0%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
 
 function svg(tag, attrs = {}, parent, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -292,7 +292,8 @@ function drawHydro(state, readings) {
   const chart = $("hydro"), W = 760, H = 270, m = { l: 34, r: 92, t: 12, b: 28 };
   const now = Date.parse(state.now) / 1000, f = state.flood;
   const past = readings.readings.map((r) => [r.time, r.value]).filter((p) => p[0] >= now - 48 * 3600);
-  const mid = [[now, f.stage_now_m], ...f.forecasts.map((q) => [now + q.lead_h * 3600, q.mid])];
+  const known = f.forecasts.length > 0; // empty when the river or rain gauges are silent
+  const mid = known ? [[now, f.stage_now_m], ...f.forecasts.map((q) => [now + q.lead_h * 3600, q.mid])] : [];
   const end = now + 12 * 3600, outcome = f.outcome.filter((p) => p[0] <= end);
   const top = Math.ceil(Math.max(f.bankfull_m, ...past.map((p) => p[1]), ...outcome.map((p) => p[1]), ...f.forecasts.map((q) => q.p90)) + 0.3);
   const x = (t) => m.l + (t - (now - 48 * 3600)) / (60 * 3600) * (W - m.l - m.r);
@@ -308,7 +309,8 @@ function drawHydro(state, readings) {
     svg("text", { x: x(now + h * 3600), y: H - 8, "text-anchor": "middle", "font-size": 12, fill: "#5c5c5c" }, chart, h === 0 ? "now" : `${h > 0 ? "+" : "−"}${Math.abs(h)} h`);
   svg("path", { d: `M${x(now)} ${m.t}V${H - m.b}`, stroke: "#c2c2c2" }, chart);
   const band = [...mid.map((p, i) => [p[0], i ? f.forecasts[i - 1].p90 : p[1]]), ...mid.map((p, i) => [p[0], i ? f.forecasts[i - 1].p10 : p[1]]).reverse()];
-  svg("path", { d: path(band) + "Z", fill: "var(--flood)", "fill-opacity": 0.15 }, chart);
+  if (known) svg("path", { d: path(band) + "Z", fill: "var(--flood)", "fill-opacity": 0.15 }, chart);
+  else svg("text", { x: x(now) - 8, y: m.t + 14, "text-anchor": "end", "font-size": 13, "font-weight": 600 }, chart, "No forecast without river and rain readings: flood risk unknown");
   svg("path", { d: `M${m.l} ${y(f.bankfull_m)}H${W - m.r}`, stroke: "#5c5c5c", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, chart);
   svg("text", { x: W - m.r + 6, y: y(f.bankfull_m) + 4, "font-size": 12 }, chart, `Bankfull ${f.bankfull_m} m`);
   svg("path", { d: path(outcome), stroke: "#8a8a8a", "stroke-width": 2, fill: "none", "stroke-dasharray": "2 4" }, chart);
@@ -319,10 +321,13 @@ function drawHydro(state, readings) {
   const cross = svg("path", { stroke: "#191919", "stroke-width": 1, visibility: "hidden" }, chart);
   const hit = svg("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, chart);
   const nearest = (pts, t) => pts.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a));
+  const hide = () => { $("tip").hidden = true; cross.setAttribute("visibility", "hidden"); };
   hit.addEventListener("pointermove", (e) => {
     const box = chart.getBoundingClientRect();
     const t = now - 48 * 3600 + ((e.clientX - box.left) / box.width * W - m.l) / (W - m.l - m.r) * 60 * 3600;
-    const p = nearest(t > now ? mid.slice(1) : past, t), i = mid.indexOf(p) - 1;
+    const pts = t > now ? mid.slice(1) : past;
+    if (!pts.length) return hide();
+    const p = nearest(pts, t), i = mid.indexOf(p) - 1;
     cross.setAttribute("d", `M${x(p[0])} ${m.t}V${H - m.b}`);
     cross.setAttribute("visibility", "visible");
     const when = new Date(p[0] * 1000).toISOString().slice(5, 16).replace("T", " ");
@@ -332,7 +337,7 @@ function drawHydro(state, readings) {
     b.style.left = `${Math.min(e.clientX + 14, innerWidth - b.offsetWidth - 8)}px`;
     b.style.top = `${e.clientY + 14}px`;
   });
-  hit.addEventListener("pointerleave", () => { $("tip").hidden = true; cross.setAttribute("visibility", "hidden"); });
+  hit.addEventListener("pointerleave", hide);
 
   legend($("hydro-legend"), [
     ["Measured", strokeKey({ stroke: "var(--flood-deep)", "stroke-width": 2 })],
@@ -377,7 +382,8 @@ function panels(state, alerts, region) {
     const li = el("li", undefined, $("routes"));
     el("strong", names[r.town], li);
     li.append(r.shelter ? ` to ${names[r.shelter]}: ${r.km} km, ${Math.round(r.minutes)} min for ${r.people.toLocaleString("en")} people`
-      : `: no open road to a shelter with room for ${r.people.toLocaleString("en")} people. Needs boats, air lift or local refuge.`);
+      : r.reason === "shelters_full" ? `: every shelter it can reach is full. Needs room for ${r.people.toLocaleString("en")} people.`
+        : `: no open road to a shelter for ${r.people.toLocaleString("en")} people. Needs boats, air lift or local refuge.`);
     if (r.shelter && r.starts_in_hazard) li.append(". Leave before the hazard arrives.");
   }
   for (const p of state.resources) {
@@ -390,18 +396,23 @@ function panels(state, alerts, region) {
       pct(t.probabilities.wildfire), pct(t.probabilities.earthquake), t.score.toFixed(2)]), [2, 3, 4, 5]);
 
   const q = state.earthquake, w = state.wildfire, v = state.verification, counts = state.ingestion.counts;
-  const worst = w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a));
+  const worst = w.zones.length ? w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a)) : null; // no zones without weather
+  const silent = Object.entries(state.sensors_without_data ?? {}); // absent in runs of older versions
   const rejected = Object.entries(counts).filter(([k]) => k !== "accepted");
   const facts = [
     ["Earthquake already under way", q ? `M${q.magnitude.toFixed(1)}` : "None",
-      q ? `Alert ${q.alert_delay_s} s after origin. The simulated truth is M${q.true_magnitude}, ${q.epicentre_error_km} km away. This is warning, not prediction.` : "No associated picks."],
-    ["Highest fire weather index", `${worst.fwi}, ${worst.class}`, `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.`],
-    ["Mean modelled burn", `${w.mean_burned_km2} km²`, `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.`],
+      q ? `Alert ${q.alert_delay_s} s after origin. The simulated truth is M${q.true_magnitude}, ${q.epicentre_error_km} km away. This is warning, not prediction.` : "No associated picks. Silent seismometers would look the same."],
+    ["Highest fire weather index", worst ? `${worst.fwi}, ${worst.class}` : "No data",
+      worst ? `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.` : "No usable weather readings: wildfire risk unknown."],
+    ["Mean modelled burn", worst ? `${w.mean_burned_km2} km²` : "No data",
+      worst ? `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.` : "The map shows only what burns now."],
     ["Sensor messages stored", state.ingestion.stored.toLocaleString("en"),
       `Rejected ${rejected.reduce((s, [, n]) => s + n, 0)}: ${rejected.map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`).join(", ")}.`],
-    ["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
-      `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`],
   ];
+  if (v.forecast_iou) facts.push(["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
+    `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`]);
+  if (silent.length) facts.push(["Sensors without usable data", String(silent.length),
+    `${silent.map(([id, why]) => `${id} ${why}`).join(", ")}. Values that depend on them are estimated or unknown.`]);
   for (const [term, value, note] of facts) {
     const box = el("div", undefined, $("facts"));
     el("dt", term, box);

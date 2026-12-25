@@ -73,6 +73,9 @@ class IgnitionModel:
     def fit(self, frame: pd.DataFrame) -> "IgnitionModel":
         data = fire_features(frame)
         dates = np.sort(data["date"].unique())
+        if len(dates) // 5 <= PURGE_DAYS:
+            raise ValueError(f"{len(dates)} days of fire weather are too few: a fifth of the record "
+                             f"must be longer than the {PURGE_DAYS} day gap before the test data")
         a, b = dates[int(len(dates) * 0.6)], dates[int(len(dates) * 0.8)]
         purge = pd.Timedelta(days=PURGE_DAYS)
         train = data[data["date"] < a]

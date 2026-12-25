@@ -5,6 +5,7 @@ import pytest
 from disaster_ai.config import BANKFULL_M
 from disaster_ai.intelligence.flood import inundation
 from disaster_ai.intelligence.metrics import iou
+from disaster_ai.intelligence.wildfire import IgnitionModel
 from disaster_ai.processing import indices
 from disaster_ai.processing.features import fire_features, flood_features
 from disaster_ai.processing.gapfill import fill_causal, fill_offline
@@ -50,6 +51,40 @@ def test_fire_features_ignore_the_future():
     changed.loc[changed["date"] >= cut, ["temp_c", "wind_kmh"]] = 40.0
     a, b = fire_features(frame), fire_features(changed)
     pd.testing.assert_frame_equal(a[a["date"] < cut], b[b["date"] < cut])
+
+
+def test_silent_station_takes_the_same_day_mean_of_the_others():
+    frame = simulate_fire_weather(30, 3)
+    days = frame["date"].unique()
+    gap = (frame["zone"] == "Z11") & (frame["date"] >= days[10])
+    others = frame[~gap].groupby("date")["rain_mm"].mean()
+    broken = frame.copy()
+    broken["rain_mm"] = broken["rain_mm"].mask(gap)
+    out = fire_features(broken)
+    filled = out[(out["zone"] == "Z11") & (out["date"] >= days[10])].set_index("date")["rain_mm"]
+    np.testing.assert_allclose(filled, others[filled.index])
+    assert out.notna().all().all()
+
+
+def test_fire_codes_start_when_all_four_values_have_been_reported():
+    """Nothing can be filled in before that, and an unknown start would spoil every later day."""
+    frame = simulate_fire_weather(30, 3)
+    days = frame["date"].unique()
+    frame.loc[frame["date"] == days[0], ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]] = np.nan
+    frame.loc[frame["date"] == days[1], "wind_kmh"] = np.nan
+    out = fire_features(frame)
+    assert out["date"].min() == days[2] and len(out) == 28 * 16
+    assert out.notna().all().all()
+    frame["wind_kmh"] = np.nan
+    assert len(fire_features(frame)) == 0
+
+
+def test_ignition_model_accepts_empty_weather_cells():
+    frame = simulate_fire_weather(400, 3)
+    for i, col in enumerate(("temp_c", "rh_pct", "wind_kmh", "rain_mm")):
+        frame.loc[100 + i :: 97, col] = np.nan
+    model = IgnitionModel().fit(frame)
+    assert np.isfinite(model.predict(fire_features(frame))).all()
 
 
 def test_gap_filling():

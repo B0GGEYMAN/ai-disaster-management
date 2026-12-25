@@ -179,7 +179,13 @@ def early_warning(picks: list[Pick], stations: np.ndarray, model: MagnitudeModel
     An alert needs MIN_STATIONS consistent picks and at least one station with a usable
     amplitude window; only information available by then is used.
     """
-    picks = sorted(picks, key=lambda p: p.trigger)
+    ordered, picks, last = sorted(picks, key=lambda p: p.trigger), [], {}
+    for p in ordered:
+        # A working picker pauses for DEAD_TIME_S. Faster repeats come from a faulty station and
+        # must not pass for several stations that agree.
+        if p.trigger - last.get(p.station, -np.inf) > DEAD_TIME_S / 2:
+            picks.append(p)
+            last[p.station] = p.trigger
     for i in range(MIN_STATIONS - 1, len(picks)):
         now = picks[i].trigger
         recent = [p for p in picks[: i + 1] if now - p.trigger <= span_s]

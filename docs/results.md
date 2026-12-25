@@ -78,13 +78,13 @@ disturbances.
 | Measure | Seed 42 | Seed 7 |
 |---|---|---|
 | Events that triggered an alert | 84.5% | 79.5% |
-| Largest missed magnitude | 3.66 | 3.80 |
+| Largest missed magnitude | 3.66 | 3.79 |
 | Mean absolute P-pick error | 0.067 s | 0.066 s |
 | P arrivals not picked | 34.8% | 40.7% |
 | Triggers that were not a P wave | 32.6% | 38.1% |
 | Epicentre error, median / 90th percentile | 1.8 / 21.1 km | 1.4 / 17.8 km |
 | Magnitude mean absolute error (bias) | 0.33 (+0.18) | 0.29 (+0.13) |
-| Same, always guessing the training mean | 0.64 | 0.56 |
+| Same, always guessing the training mean | 0.64 | 0.55 |
 | Median time from origin to alert | 7.2 s | 7.1 s |
 | Median S-wave lead at the towns, M 5 and above | 8.0 s | 7.9 s |
 | Town and event pairs with no lead at all, M 5 and above | 4.0% | 3.3% |
@@ -124,7 +124,10 @@ coincidence is deliberate, to exercise the decision layer.
   5.65 m and 7.21 m: the 12 h forecast was 1.7 m too low, inside its 80% range of 3.47 to 7.36 m.
 - The likely flood extent overlapped the later satellite map with IoU 0.49, the possible extent with 0.87.
 - Earthquake estimated at M 5.8, 0.5 km from the true epicentre, 5.8 s after origin.
-- Five CAP messages. Three of the four towns told to evacuate get a road route. Alder Ford gets none,
-  because every road out crosses the possible flood extent, and is reported as needing another plan.
+- Five CAP messages. Two of the four towns told to evacuate get a road route. Alder Ford gets none, because
+  every road out crosses the possible flood extent. Eastfell gets none, because every road out crosses land
+  with a fire probability of 10% or more within 12 h. Both are reported as needing another plan, and the
+  flood warning tells Alder Ford so. An earlier version sent Eastfell through such a cell, because it
+  checked roads only every 200 m.
 
 The spread model has no reference to compare with, so no skill is claimed for it.

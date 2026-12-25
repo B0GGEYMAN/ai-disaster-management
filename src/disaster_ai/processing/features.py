@@ -45,18 +45,23 @@ def fire_features(frame: pd.DataFrame) -> pd.DataFrame:
     """Add FWI codes, computed per zone in date order, plus calendar terms.
 
     The weather is a same-day noon reading and the label is an ignition later that day.
+    A missing reading takes that day's mean of the other zones, because yesterday's rain says
+    little about today's. If no zone reported, the day before is repeated. Days before the first
+    one with all four values are left out, because there is nothing to fill them with.
     """
-    frame = frame.sort_values(["date", "zone"]).reset_index(drop=True)
     weather = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
+    reported = frame.groupby("date")[weather].count().gt(0).all(axis=1)
+    frame = frame[frame["date"] >= reported.index[reported].min()]
+    frame = frame.sort_values(["date", "zone"]).reset_index(drop=True)
     wide = {}
     for v in weather:
         table = frame.pivot(index="date", columns="zone", values=v)
-        wide[v] = table.ffill().fillna(table.iloc[0].mean())
+        wide[v] = table.T.fillna(table.mean(axis=1)).T.ffill()
     dates = wide["temp_c"].index
     codes = fwi_series(*(wide[v].to_numpy() for v in weather), dates.month.to_numpy())
     zones = wide["temp_c"].columns
     row, col = dates.get_indexer(frame["date"]), zones.get_indexer(frame["zone"])
-    for name, values in codes.items():
+    for name, values in {**{v: wide[v].to_numpy() for v in weather}, **codes}.items():
         frame[name] = values[row, col]
     angle = 2 * np.pi * frame["date"].dt.dayofyear / 365.25
     frame["season_sin"], frame["season_cos"] = np.sin(angle), np.cos(angle)
