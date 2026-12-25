@@ -109,6 +109,15 @@ def test_location_survives_a_stray_pick():
     assert eq.locate(picks[:3], STATIONS_XY) is None
 
 
+def test_one_faulty_station_cannot_raise_an_alarm(models):
+    """Four picks that agree must come from four stations."""
+    repeats = [eq.Pick(2, 10 + i / 10, 10.2 + i / 10, 9, (500, 500, 500)) for i in range(20)]
+    assert eq.early_warning(repeats, STATIONS_XY, models["magnitude"]) is None
+    real = [p for p in _picks(-5, 30, 11, 10) if p.station != 2]
+    est = eq.early_warning(real + repeats, STATIONS_XY, models["magnitude"])
+    assert np.hypot(est.x + 5, est.y - 30) < 2 and est.n_stations == 4
+
+
 def test_magnitude_relation_recovers_known_coefficients():
     rng = np.random.default_rng(1)
     rows = [(w, -0.5 + 0.8 * m - 1.4 * np.log10(r), m, r)
