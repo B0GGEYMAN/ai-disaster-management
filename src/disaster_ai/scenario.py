@@ -128,6 +128,11 @@ def _hydro_from_store(store: Store, unusable: dict[str, str]) -> pd.DataFrame:
     hydro = hydro.reindex(index)
     if unusable.get("RIVER-1") == "frozen":
         hydro.iloc[-FROZEN_READINGS:, hydro.columns.get_loc("stage_m")] = np.nan
+    # The model takes an empty newest hour for a dry one. While every gauge is late, but not yet
+    # silent, assume that it still rains as last reported.
+    rain = [c for c in cols if c != "stage_m"]
+    last = hydro[rain].last_valid_index()
+    hydro.loc[last:, rain] = hydro.loc[last:, rain].ffill()
     return hydro
 
 

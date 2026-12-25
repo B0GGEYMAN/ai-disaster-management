@@ -125,6 +125,14 @@ def test_one_silent_rain_gauge_or_one_late_hour_still_gives_a_forecast(drill_wit
     assert state["sensors_without_data"] == {} and len(state["flood"]["forecasts"]) == 3
 
 
+@pytest.mark.parametrize("hours", [1, 2])
+def test_missing_newest_rain_does_not_look_like_the_end_of_the_storm(drill_with, drill, hours):
+    state = drill_with(
+        lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - hours * HOUR else r)
+    late, full = (max(t["probabilities"]["flood"] for t in s["towns"]) for s in (state, drill[1]))
+    assert full > 0.2 and late == pytest.approx(full, abs=0.2)
+
+
 def test_late_timestamps_are_still_used(drill_with, drill):
     """Real clocks are seconds off the hour, and instruments of one station differ."""
     lag = {"stage_m": 3, "rain_mm": 7, "temp_c": 1, "rh_pct": 2, "wind_kmh": 3, "rain_day_mm": 4}

@@ -82,7 +82,8 @@ flowchart TB
   close a road everywhere. A bridge deck spans the river only; the road that leads to it must be dry.
 - **No data is not "Normal".** If the river gauge is silent for more than 6 h or shows the same value 12
   times, or if all rain gauges are silent for more than 2 h, the flood risk is unknown: every town goes to
-  Advisory at least, no bridge counts as open, and the state holds `null`. A weather station that is silent takes the mean of the
+  Advisory at least, no bridge counts as open, and the state holds `null`. Up to those 2 h, the last
+  reported rain is assumed to go on. A weather station that is silent takes the mean of the
   others for that day. The state, the terminal and the dashboard name the sensors without usable data.
 - **Every CAP message has status `Exercise`.** There is no code path that sends one as `Actual`.
 
