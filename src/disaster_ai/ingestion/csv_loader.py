@@ -3,9 +3,12 @@
 These read files you supply. Nothing here downloads data or talks to an agency.
 """
 
+import warnings
 from pathlib import Path
 
 import pandas as pd
+
+from .readings import VARIABLES
 
 # name: {column: (kind, min, max)}; kind is "time", "number" or "text"
 SCHEMAS = {
@@ -42,7 +45,18 @@ def load_csv(path: str | Path, schema: str) -> pd.DataFrame:
     """
     spec = SCHEMAS[schema]
     text = {c: str for c, rule in spec.items() if rule[0] == "text"}
-    frame = pd.read_csv(path, dtype=text)
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", pd.errors.ParserWarning)
+            # index_col=False: otherwise a comma at the end of each row shifts every column
+            frame = pd.read_csv(path, dtype=text, index_col=False)
+    except pd.errors.ParserWarning as exc:
+        raise SchemaError(f"{path}: rows have more fields than the header") from exc
+    if schema == "hydro":  # any number of rain gauges, with the limits used for live readings
+        rain = [c for c in frame if c.startswith("rain_") and c.endswith("_mm")]
+        if not rain:
+            raise SchemaError(f"{path}: needs at least one rain_<name>_mm column")
+        spec = {**spec, **{c: ("number", *VARIABLES["rain_mm"][1:]) for c in rain}}
     missing = [c for c in spec if c not in frame]
     if missing:
         raise SchemaError(f"{path}: missing column(s) {', '.join(missing)}")
@@ -54,6 +68,8 @@ def load_csv(path: str | Path, schema: str) -> pd.DataFrame:
                 frame[col] = pd.to_numeric(frame[col])
         except (ValueError, TypeError) as exc:
             raise SchemaError(f"{path}: column {col}: {exc}") from exc
+        if kind == "time" and frame[col].isna().any():
+            raise SchemaError(f"{path}: column {col}: {int(frame[col].isna().sum())} empty value(s)")
         if limits:
             bad = (frame[col] < limits[0]) | (frame[col] > limits[1])
             if bad.any():
@@ -71,14 +87,9 @@ def load_csv(path: str | Path, schema: str) -> pd.DataFrame:
 
 
 def _hydro_index(frame: pd.DataFrame, path) -> pd.DataFrame:
-    rain = [c for c in frame if c.startswith("rain_") and c.endswith("_mm")]
-    if not rain:
-        raise SchemaError(f"{path}: needs at least one rain_<name>_mm column")
-    for c in rain:
-        frame[c] = pd.to_numeric(frame[c])
-        if (frame[c] < 0).any():
-            raise SchemaError(f"{path}: negative rainfall in {c}")
     if frame["time"].duplicated().any():
         raise SchemaError(f"{path}: duplicate timestamps")
+    if ((frame["time"] - frame["time"].min()) % pd.Timedelta(hours=1) != pd.Timedelta(0)).any():
+        raise SchemaError(f"{path}: rows must be whole hours apart; sum or average them per hour")
     # Regular hourly index; missing hours become NaN rows rather than being skipped.
     return frame.set_index("time").sort_index().asfreq("h")

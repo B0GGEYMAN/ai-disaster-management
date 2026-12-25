@@ -97,12 +97,26 @@ def test_hydro_csv_becomes_a_regular_hourly_series(tmp_path):
     ("time,stage_m,rain_a_mm\n2026-01-01,99,1\n", "outside"),
     ("time,stage_m,rain_a_mm\n2026-01-01,abc,1\n", "stage_m"),
     ("time,stage_m,rain_a_mm\n2026-01-01,1,1\n2026-01-01,1,1\n", "duplicate"),
+    ("time,stage_m,rain_a_mm\n2026-01-01T05:30+05:30,1,1\n2026-01-01T00:00Z,1,1\n", "duplicate"),
+    ("time,stage_m,rain_a_mm\n2026-01-01T00:00Z,1,1\n2026-01-01T00:15Z,1,1\n", "hour"),
+    ("time,stage_m,rain_a_mm\n1700000000,1,1\n1700003600,1,1\n", "hour"),  # Unix seconds
+    ("time,stage_m,rain_a_mm\n2026-01-01,1,1\n,2,1\n", "time: 1 empty"),
+    ("time,stage_m,rain_a_mm\n2026-01-01,1,9999\n", "rain_a_mm.*outside"),
+    ("time,stage_m,rain_a_mm\n2026-01-01,1,inf\n", "rain_a_mm.*outside"),
+    ("time,stage_m,rain_a_mm\n2026-01-01,1,abc\n", "rain_a_mm"),
+    ("time,stage_m,rain_a_mm\n2026-01-01,1,1,7\n2026-01-02,2,1,7\n", "more fields"),
 ])
 def test_bad_csv_is_rejected(tmp_path, text, message):
     path = tmp_path / "bad.csv"
     path.write_text(text)
     with pytest.raises(SchemaError, match=message):
         load_csv(path, "hydro")
+
+
+def test_comma_at_the_end_of_each_row_does_not_shift_the_columns(tmp_path):
+    path = tmp_path / "q.csv"
+    path.write_text("time,latitude,longitude,depth,mag\n2026-01-01T00:00Z,45.2,-30.1,10,4.5,\n")
+    assert load_csv(path, "usgs_quakes")["mag"].tolist() == [4.5]
 
 
 def test_public_catalogue_layouts(tmp_path):

@@ -60,6 +60,9 @@ class FloodForecaster:
         """Select on validation, then refit the winner on train + validation."""
         purge = MAX_LOOKBACK_H + max(self.leads)
         train, val, test = time_split(len(frame), purge)
+        if val.start >= val.stop or test.start >= test.stop:
+            raise ValueError(f"{len(frame)} hourly rows are too few: a fifth of the record must be "
+                             f"longer than the {purge} h gap between training and test data")
         x = flood_features(frame)
         self.test_start = frame.index[test.start]
         dev = slice(0, val.stop)
