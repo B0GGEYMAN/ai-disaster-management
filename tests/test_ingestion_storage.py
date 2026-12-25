@@ -129,6 +129,14 @@ def test_comma_at_the_end_of_each_row_does_not_shift_the_columns(tmp_path):
     assert load_csv(path, "usgs_quakes")["mag"].tolist() == [4.5]
 
 
+def test_blank_rows_are_skipped(tmp_path):
+    """Spreadsheet programs often leave some at the end of an export."""
+    path = tmp_path / "h.csv"
+    path.write_text("time,stage_m,rain_a_mm\n2026-01-01T00:00Z,1.0,0\n,,\n2026-01-01T01:00Z,1.1,2\n,,\n")
+    frame = load_csv(path, "hydro")
+    assert frame["stage_m"].tolist() == [1.0, 1.1] and frame["rain_a_mm"].tolist() == [0, 2]
+
+
 def test_public_catalogue_layouts(tmp_path):
     usgs = tmp_path / "q.csv"
     usgs.write_text("time,latitude,longitude,depth,mag,magType,place\n"

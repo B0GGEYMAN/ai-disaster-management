@@ -41,7 +41,7 @@ class SchemaError(ValueError):
 def load_csv(path: str | Path, schema: str) -> pd.DataFrame:
     """Read and check a CSV. Missing columns, bad types and bad ranges raise SchemaError.
 
-    Empty numeric cells become NaN; extra columns are kept.
+    Empty numeric cells become NaN; extra columns are kept; blank rows are skipped.
     """
     spec = SCHEMAS[schema]
     text = {c: str for c, rule in spec.items() if rule[0] == "text"}
@@ -49,7 +49,7 @@ def load_csv(path: str | Path, schema: str) -> pd.DataFrame:
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
             # index_col=False: otherwise a comma at the end of each row shifts every column
-            frame = pd.read_csv(path, dtype=text, index_col=False)
+            frame = pd.read_csv(path, dtype=text, index_col=False).dropna(how="all")
     except pd.errors.ParserWarning as exc:
         raise SchemaError(f"{path}: rows have more fields than the header") from exc
     if schema == "hydro":  # any number of rain gauges, with the limits used for live readings

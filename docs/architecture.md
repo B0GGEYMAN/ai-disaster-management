@@ -112,8 +112,19 @@ All endpoints are read-only `GET`. Errors are JSON with a 4xx code.
 ## Using recorded data
 
 `ingestion/csv_loader.py` checks each file against a schema and rejects missing columns, bad types and
-implausible values. Times are read as UTC unless they carry an offset. Extra columns are ignored. Empty
-weather cells take the mean of the other zones for that day. Flood and fire records must be long enough for the time split:
+implausible values. Times are read as UTC unless they carry an offset. Extra columns and
+blank rows are ignored. Empty weather cells take the mean of the other zones for that day.
+
+Some files that look usable are refused, with the reason, because they would be misread:
+
+- river records whose rows are not whole hours apart, such as half-hourly data: sum the rain and average
+  the stage per hour first;
+- rain above 200 mm in one hour, the same limit as for live readings (9999 often means "missing");
+- rows with more fields than the header, as R's `write.table` writes with row names: use
+  `row.names = FALSE`;
+- rows without a time.
+
+Flood and fire records must be long enough for the time split:
 about 73 and 75 days at least, and far more to be of any use.
 
 | File | Columns | Used by |
