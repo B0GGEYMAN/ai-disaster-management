@@ -1,6 +1,7 @@
 import itertools
 import xml.etree.ElementTree as ET
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -10,7 +11,7 @@ from disaster_ai.decision import cap
 from disaster_ai.decision.fusion import TownRisk, level_from_probability
 from disaster_ai.decision.resources import allocate, coverage
 from disaster_ai.decision.routing import Route, blocked_reason, plan_evacuation
-from disaster_ai.region import demo_region
+from disaster_ai.region import Place, Road, demo_region
 from disaster_ai.scenario import _alerts
 
 
@@ -131,6 +132,19 @@ def test_a_road_is_closed_by_fire_in_any_cell_it_passes():
         for cell in _cells(region, (road.a, road.b)):
             fire[cell] = True
             assert blocked_reason(region, road, flood, fire, 0.0) == "fire", (road, cell)
+            fire[cell] = False
+
+
+def test_a_road_along_a_raster_line_looks_at_the_cells_on_both_sides():
+    region, flood, fire = _empty()
+    region = replace(region, places={"A": Place("A", "A", 40.0, 50.0), "B": Place("B", "B", 45.0, 50.0),
+                                     "C": Place("C", "C", 40.0, 55.0)})
+    for road, side, beyond in ((Road("A", "B", 50), ((99, 85), (100, 85)), ((98, 85), (101, 85))),
+                               (Road("A", "C", 50), ((105, 79), (105, 80)), ((105, 78), (105, 81)))):
+        for cell in side + beyond:
+            fire[cell] = True
+            expected = "fire" if cell in side else None
+            assert blocked_reason(region, road, flood, fire, 0.0) == expected, (road, cell)
             fire[cell] = False
 
 

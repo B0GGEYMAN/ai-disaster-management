@@ -42,7 +42,12 @@ def _crossed(region: Region, road: Road):
     points = p + np.unique(np.clip(cuts, 0, 1))[:, None] * (q - p)
     # Both end points are added as they are: a place on a raster line touches two cells.
     start, end = np.vstack([p, points[:-1], q]), np.vstack([p, points[1:], q])
-    col, row = np.clip((start + end) / 2 // c, 0, region.grid.n - 1).astype(int).T
+    middle = (start + end) / 2
+    along = (p == q) & (p % c == 0)
+    if along.any():  # the road lies on a raster line, so it has a cell on each side
+        start, end = np.vstack([start, start]), np.vstack([end, end])
+        middle = np.vstack([middle, middle - along * c / 2])
+    col, row = np.clip(middle // c, 0, region.grid.n - 1).astype(int).T
     return row, col, start, end
 
 
