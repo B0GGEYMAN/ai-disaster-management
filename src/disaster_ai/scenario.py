@@ -46,7 +46,9 @@ PASS_HOURS = 12  # satellite pass after NOW, for verification
 WIND_TO_DEG = 330.0
 WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
 # Age in hours at which a sensor counts as silent. Seismometers only speak when they pick a wave.
-MAX_AGE_H = {"river": 6, "rain": 6, "weather": 24}
+# Rain: the shortest totals the flood model reads cover 1 h and 3 h. Once three hours are missing at
+# every gauge both are empty, and the model takes a storm for dry weather.
+MAX_AGE_H = {"river": 6, "rain": 2, "weather": 24}
 FROZEN_READINGS = 12  # a live river gauge jitters, so this many equal values mean a stuck one
 LAYERS = ("river", "roads", "flood_forecast", "flood_observed", "fire_spread", "burned_observed",
           "epicentre", "catalogue")

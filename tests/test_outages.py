@@ -107,13 +107,22 @@ def test_a_lost_message_does_not_mix_up_two_picks(tmp_path):
     assert pick.time == 30 and pick.pv == (100, 200, 300)
 
 
-def test_no_flood_forecast_without_any_rain_gauge(drill_with):
+@pytest.mark.parametrize("hours", [3, 4, 24])
+def test_no_flood_forecast_without_any_rain_gauge(drill_with, hours):
     """The river may still look calm while the storm that no gauge reports is on its way."""
     state = drill_with(
-        lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - 24 * HOUR else r)
+        lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - hours * HOUR else r)
     assert state["flood"]["stage_now_m"] > 0 and state["flood"]["forecasts"] == []
     assert all(t["probabilities"]["flood"] is None for t in state["towns"])
     assert "flood risk unknown" in scenario.format_state(state)
+
+
+def test_one_silent_rain_gauge_or_one_late_hour_still_gives_a_forecast(drill_with):
+    state = drill_with(lambda r: None if r.sensor == "RAIN-A" and r.time > NOW - 4 * HOUR else r)
+    assert state["sensors_without_data"] == {"RAIN-A": "silent"}
+    assert len(state["flood"]["forecasts"]) == 3
+    state = drill_with(lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - HOUR else r)
+    assert state["sensors_without_data"] == {} and len(state["flood"]["forecasts"]) == 3
 
 
 def test_late_timestamps_are_still_used(drill_with, drill):
