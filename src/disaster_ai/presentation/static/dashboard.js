@@ -397,7 +397,7 @@ function panels(state, alerts, region) {
 
   const q = state.earthquake, w = state.wildfire, v = state.verification, counts = state.ingestion.counts;
   const worst = w.zones.length ? w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a)) : null; // no zones without weather
-  const silent = Object.entries(state.sensors_without_data);
+  const silent = Object.entries(state.sensors_without_data ?? {}); // absent in runs of older versions
   const rejected = Object.entries(counts).filter(([k]) => k !== "accepted");
   const facts = [
     ["Earthquake already under way", q ? `M${q.magnitude.toFixed(1)}` : "None",
