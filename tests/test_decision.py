@@ -1,5 +1,6 @@
 import itertools
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -88,6 +89,60 @@ def test_bridge_is_open_until_water_reaches_the_deck():
     bridge = next(r for r in region.roads if r.bridge_deck_m == 1.0)
     assert blocked_reason(region, bridge, flood, fire, 0.5) is None
     assert blocked_reason(region, bridge, flood, fire, 1.0) == "flood"
+
+
+def _cells(region, path):
+    """Raster cells under a route, from points about a metre apart. Touching a corner is not enough."""
+    out = set()
+    for a, b in zip((region.places[p] for p in path), (region.places[p] for p in path[1:])):
+        t = np.linspace(0, 1, 40_001)
+        rows, cols = (a.y + t * (b.y - a.y)) // 0.5, (a.x + t * (b.x - a.x)) // 0.5
+        hits = Counter(zip(rows.astype(int).tolist(), cols.astype(int).tolist()))
+        out |= {cell for cell, n in hits.items() if n > 1}
+    return out
+
+
+def test_a_road_is_closed_by_fire_in_any_cell_it_passes():
+    region, flood, fire = _empty()
+    for road in region.roads:
+        for cell in _cells(region, (road.a, road.b)):
+            fire[cell] = True
+            assert blocked_reason(region, road, flood, fire, 0.0) == "fire", (road, cell)
+            fire[cell] = False
+
+
+def test_flooded_approach_closes_a_bridge_with_a_high_deck():
+    region, flood, fire = _empty()
+    bridge = next(r for r in region.roads if r.bridge_deck_m == 6.0)
+    cell = next(c for c in _cells(region, (bridge.a, bridge.b)) if not region.river[c])
+    flood[cell] = True
+    assert blocked_reason(region, bridge, flood, fire, 1.0) == "flood"
+
+
+def test_no_route_drives_through_what_is_burning_or_flooded_now():
+    """The exemption around the home town is for hazards that have yet to arrive."""
+    region, flood, fire = _empty()
+    dry = np.zeros_like(fire)
+    for town in region.towns:
+        home = plan_evacuation(region, [(town, 1)], flood, fire, 0.0)[0]
+        near = region.disc(town.x, town.y, 1.5)
+        for cell in (c for c in _cells(region, home.path) if near[c]):
+            now = np.zeros_like(fire)
+            now[cell] = True
+            burning = plan_evacuation(region, [(town, 1)], flood, now, 0, (dry, now, 0))[0]
+            assert burning.shelter is None or cell not in _cells(region, burning.path)
+            if not region.river[cell]:
+                wet = plan_evacuation(region, [(town, 1)], now, fire, 0, (now, dry, 0))[0]
+                assert wet.shelter is None or cell not in _cells(region, wet.path)
+
+
+def test_no_route_says_whether_roads_or_shelters_are_the_problem():
+    region, flood, fire = _empty()
+    everyone = plan_evacuation(region, [(t, t.population) for t in region.towns], flood, fire, 0)
+    assert {r.reason for r in everyone if r.shelter is None} == {"shelters_full"}
+    assert {r.reason for r in everyone if r.shelter} == {None}
+    cut_off = plan_evacuation(region, [(region.places["T5"], 1)], flood, ~fire, 0)[0]
+    assert cut_off.shelter is None and cut_off.reason == "no_road"
 
 
 def test_only_bridges_cross_the_river():
