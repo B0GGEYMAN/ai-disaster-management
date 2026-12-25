@@ -200,6 +200,49 @@ def test_no_flood_forecast_without_any_rain_gauge(drill_with, hours):
     assert "flood risk unknown" in scenario.format_state(state)
 
 
+@pytest.mark.parametrize("silent", ["A", "B", "C", "AB", "AC", "BC"])
+def test_silent_rain_gauges_do_not_hide_the_storm(drill_with, drill, silent):
+    """Without an estimate the model takes a silent gauge for a dry one."""
+    ids = {f"RAIN-{k}" for k in silent}
+    state = drill_with(lambda r: None if r.sensor in ids and r.time > NOW - 24 * HOUR else r)
+    assert state["sensors_without_data"] == dict.fromkeys(ids, "silent")
+    after, before = ({t["town"]: t for t in s["towns"]} for s in (state, drill[1]))
+    assert before["T1"]["hazard_levels"]["flood"] == 3
+    assert after["T1"]["probabilities"]["flood"] == pytest.approx(
+        before["T1"]["probabilities"]["flood"], abs=0.2)
+    text = f"estimated from {3 - len(ids)} of 3 gauges"
+    assert all(t["hazard_levels"]["flood"] >= 1 and text in t["notes"]["flood"]
+               for t in state["towns"])
+    assert text in scenario.format_state(state)
+
+
+def test_a_missing_rain_hour_takes_the_mean_of_the_gauges_that_reported(tmp_path):
+    store = scenario.Store(tmp_path / "t.sqlite")
+    rain = {"RAIN-A": [1, 2, 6], "RAIN-B": [3, None, None], "RAIN-C": [5, 4, None]}  # mm, last 3 h
+    store.insert(scenario.Reading(k, "rain_mm", NOW - (2 - i) * HOUR, float(v))
+                 for k, values in rain.items() for i, v in enumerate(values) if v is not None)
+    hydro, _ = scenario._hydro_from_store(store)
+    assert hydro.filter(like="rain").tail(3).to_numpy().tolist() == [[1, 3, 5], [2, 3, 4], [6, 6, 6]]
+
+
+@pytest.mark.parametrize("change, text", [
+    # A was silent for a while and is back: no sensor is listed, but the 72 h total has a hole
+    (lambda r: r.sensor == "RAIN-A" and NOW - 30 * HOUR < r.time < NOW - 5 * HOUR,
+     "estimated from 2 of 3 gauges"),
+    (lambda r: r.sensor.startswith("RAIN") and r.time == NOW, "no gauge reported"),
+], ids=["came back", "all late"])
+def test_an_estimate_is_never_a_reason_for_normal(drill_with, change, text):
+    state = drill_with(lambda r: None if change(r) else r)
+    assert state["sensors_without_data"] == {} and len(state["flood"]["forecasts"]) == 3
+    assert all(t["hazard_levels"]["flood"] >= 1 and text in t["notes"]["flood"]
+               for t in state["towns"])
+
+
+def test_no_estimate_is_mentioned_when_every_gauge_reports(drill):
+    assert drill[1]["flood"]["rain_note"] is None
+    assert not any("estimated" in t["notes"]["flood"] for t in drill[1]["towns"])
+
+
 def test_one_silent_rain_gauge_or_one_late_hour_still_gives_a_forecast(drill_with):
     state = drill_with(lambda r: None if r.sensor == "RAIN-A" and r.time > NOW - 4 * HOUR else r)
     assert state["sensors_without_data"] == {"RAIN-A": "silent"}

@@ -30,6 +30,13 @@ def test_missing_probability_is_never_normal():
     assert unknown.as_dict()["probabilities"] == {"flood": None, "wildfire": 0.0}
 
 
+def test_an_estimate_can_raise_a_level_but_not_lower_it():
+    def level(p):
+        return TownRisk("T", {"flood": p}, at_least={"flood": 1}).hazard_levels["flood"]
+
+    assert [level(p) for p in (0.0, 0.3, 0.9)] == [1, 2, 3]
+
+
 def _alert(**changes):
     now = datetime(2026, 8, 20, 14, tzinfo=timezone.utc)
     base = dict(identifier="DEMO-1", hazard="flood", level=3, sent=now,

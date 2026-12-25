@@ -411,6 +411,7 @@ function panels(state, alerts, region) {
   ];
   if (v.forecast_iou) facts.push(["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
     `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`]);
+  if (state.flood.rain_note) facts.push(["Flood forecast input", "Estimated", state.flood.rain_note]);
   if (silent.length) facts.push(["Sensors without usable data", String(silent.length),
     `${silent.map(([id, why]) => `${id} ${why}`).join(", ")}. Values that depend on them are estimated or unknown.`]);
   for (const [term, value, note] of facts) {

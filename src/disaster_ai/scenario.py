@@ -27,7 +27,7 @@ from .intelligence.flood import exceedance_probability, inundation
 from .intelligence.metrics import iou
 from .intelligence.spread import simulate_spread
 from .intelligence.wildfire import danger_class
-from .processing.features import fire_features
+from .processing.features import RAIN_WINDOWS_H, fire_features
 from .processing.indices import burned_area, flood_extent
 from .region import demo_region, river_y, to_lonlat, to_xy
 from .sensing.hydrology import simulate_hydrology
@@ -119,19 +119,32 @@ def _unusable_sensors(store: Store) -> dict[str, str]:
     return out
 
 
-def _hydro_from_store(store: Store) -> pd.DataFrame:
-    """Hourly table up to NOW; a reading counts for the nearest full hour."""
+def _hydro_from_store(store: Store) -> tuple[pd.DataFrame, str | None]:
+    """Hourly table up to NOW, and a note if part of the rain in it had to be estimated.
+
+    A reading counts for the nearest full hour.
+    """
     cols = {"stage_m": store.series("RIVER-1", "stage_m")}
     cols |= {f"rain_{k}_mm": store.series(f"RAIN-{k.upper()}", "rain_mm") for k in "abc"}
     index = pd.date_range(NOW - pd.Timedelta(hours=HYDRO_HOURS - 1), NOW, freq="h", name="time")
     hydro = pd.DataFrame({c: s.groupby(s.index.round("h")).last() for c, s in cols.items()})
     hydro = hydro.reindex(index)
-    # The model takes an empty newest hour for a dry one. While every gauge is late, but not yet
-    # silent, assume that it still rains as last reported.
+    # The model takes an empty hour for a dry one. So a gauge without a reading gets the mean of
+    # the gauges that did report for that hour. While every gauge is late, but not yet silent,
+    # assume that it still rains as last reported.
     rain = [c for c in cols if c != "stage_m"]
+    reported = hydro[rain].notna().sum(axis=1)
+    mean = hydro[rain].mean(axis=1)
+    for c in rain:
+        hydro[c] = hydro[c].fillna(mean)
     last = hydro[rain].last_valid_index()
     hydro.loc[last:, rain] = hydro.loc[last:, rain].ffill()
-    return hydro
+    fewest = int(reported.tail(max(RAIN_WINDOWS_H)).min())  # in the hours that the model adds up
+    if fewest == len(rain):
+        return hydro, None
+    if fewest == 0:
+        return hydro, "Rain estimated: no gauge reported for at least one hour."
+    return hydro, f"Rain estimated from {fewest} of {len(rain)} gauges."
 
 
 def _fire_from_store(store: Store) -> pd.DataFrame:
@@ -256,7 +269,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
 
     # 4 processing
     unusable = _unusable_sensors(store)
-    hydro, fire = _hydro_from_store(store), _fire_from_store(store)
+    (hydro, rain_note), fire = _hydro_from_store(store), _fire_from_store(store)
     today = fire[fire["date"] == NOW.normalize()].set_index("zone")
 
     def none_usable(kind: str) -> bool:
@@ -267,6 +280,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1]) if stage_known else np.nan
     # A forecast needs the river level and at least one of the rain gauges.
     flood_known = stage_known and not none_usable("rain")
+    if not flood_known:
+        rain_note = None  # no forecast, so nothing was estimated
     forecasts = []
     for lead in models["flood"].leads if flood_known else ():
         mid = float(models["flood"].predict(hydro, lead)[-1])
@@ -335,6 +350,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
             if np.isfinite(fire_p) else "No usable weather readings: wildfire risk unknown.",
             "earthquake": "No event detected. Silent seismometers would look the same.",
         }
+        if rain_note:
+            notes["flood"] += f" {rain_note}"
         if estimate:
             r = float(np.sqrt((t.x - estimate.x) ** 2 + (t.y - estimate.y) ** 2 + estimate.depth**2))
             shaking = expected_intensity(estimate.magnitude, r)
@@ -345,7 +362,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
                 shaking - 1.28, shaking, shaking + 1.28, 6.0)
             when = f"{lead:.0f} s after the alert" if lead > 0 else "before the alert (blind zone)"
             notes["earthquake"] = f"Intensity about {shaking:.1f}; S wave arrives {when}."
-        risks.append(TownRisk(t.id, probs, notes))
+        risks.append(TownRisk(t.id, probs, notes, {"flood": 1} if rain_note else {}))
 
     fire_zone = burn_p >= 0.1
     # Without a forecast no bridge can be called safe.
@@ -410,7 +427,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
                       "stored": store.count()},
         "sensors_without_data": unusable,
         "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now if stage_known else None,
-                  "forecasts": forecasts,
+                  "forecasts": forecasts, "rain_note": rain_note,
                   "outcome": [[t.timestamp(), round(float(v), 2)] for t, v in
                               hydro_true["stage_true"].loc[NOW:].items()]},
         "wildfire": {
@@ -460,6 +477,8 @@ def format_state(state: dict) -> str:
     if state["sensors_without_data"]:
         lines.append("no usable data from: " + ", ".join(
             f"{s} {why}" for s, why in state["sensors_without_data"].items()))
+    if state["flood"]["rain_note"]:
+        lines.append(f"  {state['flood']['rain_note']} No town below Advisory.")
     if not state["flood"]["forecasts"]:
         lines.append("  no forecast: flood risk unknown")
     for f in state["flood"]["forecasts"]:

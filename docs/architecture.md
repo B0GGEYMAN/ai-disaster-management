@@ -86,6 +86,13 @@ flowchart TB
   - *Flood* is unknown if the river gauge is silent for more than 6 h or shows the same value 12 times, or
     if all rain gauges are silent for more than 2 h. No bridge counts as open then. Up to those 2 h, the
     last reported rain is assumed to go on.
+  - *One or two silent rain gauges* must not look like dry weather. A missing hour takes the mean of the
+    gauges that did report for it. If that happened in the last 72 h, which is as far back as the rain
+    totals go, every town note says "Rain estimated from 1 of 3 gauges" and no town is below Advisory for
+    floods. With two gauges silent, the flood risk of Alder Ford in the default drill used to fall from 76%
+    to as little as 7%. Now it stays between 71% and 77%. With drill seed 7 and the same models it is 56%
+    with all gauges, and still falls to 40% in the worst case. A storm that passes only over silent gauges
+    remains invisible.
   - A river that is really steady can look like a frozen gauge. The simulated gauge has 3 cm of noise, so
     it never does. A real gauge that rounds to 1 cm may repeat a value for 12 h in dry weather: on the
     simulated river, in 5% of all hours with 3 mm of noise and in 42% without any. The result is an
