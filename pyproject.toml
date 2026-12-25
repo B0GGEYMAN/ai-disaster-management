@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "disaster-ai"
+version = "0.1.0"
+description = "Seminar reference implementation of a seven-layer disaster early-warning architecture, on simulated data"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Shubham Dabas" }]
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "pandas>=2.2",
+  "scikit-learn>=1.4",
+  "joblib>=1.3",
+  "flask>=3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+lstm = ["tensorflow-cpu>=2.16"]
+mqtt = ["paho-mqtt>=2.0"]
+
+[project.scripts]
+disaster-ai = "disaster_ai.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"disaster_ai.presentation" = ["static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

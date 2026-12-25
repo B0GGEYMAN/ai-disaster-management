@@ -1,0 +1,102 @@
+import itertools
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+
+from disaster_ai.decision import cap
+from disaster_ai.decision.fusion import TownRisk, level_from_probability
+from disaster_ai.decision.resources import allocate, coverage
+from disaster_ai.decision.routing import blocked_reason, plan_evacuation
+from disaster_ai.region import demo_region
+
+
+def test_levels():
+    assert [level_from_probability(p) for p in (0, 0.05, 0.2, 0.5, 1)] == [0, 1, 2, 3, 3]
+    single = TownRisk("T", {"flood": 0.3, "wildfire": 0.0})
+    double = TownRisk("T", {"flood": 0.3, "wildfire": 0.3})
+    assert (single.level, double.level) == (2, 3)
+    assert double.score == pytest.approx(1 - (1 - 0.24) * (1 - 0.27))
+
+
+def _alert(**changes):
+    now = datetime(2026, 8, 20, 14, tzinfo=timezone.utc)
+    base = dict(identifier="DEMO-1", hazard="flood", level=3, sent=now,
+                expires=now + timedelta(hours=6), headline="A < B & C", description="d",
+                instruction="i", area=cap.Area("Town", [(45.1, -29.9, 2.0)],
+                                               [[(45, -30), (45, -29), (46, -29), (45, -30)]]))
+    return cap.Alert(**{**base, **changes})
+
+
+@pytest.mark.parametrize("hazard, level", [
+    (h, n) for h in ("flood", "wildfire", "earthquake") for n in (1, 2, 3)])
+def test_cap_messages_are_well_formed_exercises(hazard, level):
+    xml = cap.to_xml(_alert(hazard=hazard, level=level))
+    assert cap.check(xml) == []
+    root, ns = ET.fromstring(xml), {"c": cap.NS}
+    assert root.findtext("c:status", namespaces=ns) == "Exercise"
+    assert root.findtext("c:sent", namespaces=ns) == "2026-08-20T14:00:00-00:00"
+    assert root.findtext("c:info/c:headline", namespaces=ns) == "A < B & C"
+
+
+def test_cap_check_finds_problems():
+    good = cap.to_xml(_alert())
+    assert cap.check(good.replace("<urgency>Immediate", "<urgency>Now"))
+    assert cap.check(good.replace("DEMO-1", "DEMO 1"))
+    assert cap.check(good.replace("14:00:00-00:00", "14:00:00Z"))
+    assert cap.check(good.replace("45.0000,-30.0000 45.0000,-29.0000", "45.0000,-29.0000"))
+
+
+def _empty():
+    r = demo_region()
+    return r, np.zeros_like(r.river), np.zeros_like(r.river)
+
+
+def test_routes_exist_without_hazards_and_respect_capacity():
+    region, flood, fire = _empty()
+    routes = plan_evacuation(region, [(t, 0.5) for t in region.towns], flood, fire, 0.0)
+    used = {}
+    for r in routes:
+        if r.shelter:
+            used[r.shelter] = used.get(r.shelter, 0) + r.people
+    assert sum(r.shelter is not None for r in routes) >= 6
+    assert all(n <= region.places[s].shelter_capacity for s, n in used.items())
+
+
+def test_route_changes_when_fire_blocks_the_road():
+    region, flood, fire = _empty()
+    town = region.places["T5"]
+    before = plan_evacuation(region, [(town, 1)], flood, fire, 0)[0]
+    a, b = (region.places[p] for p in before.path[:2])
+    fire = region.disc((a.x + b.x) / 2, (a.y + b.y) / 2, 1.5)
+    after = plan_evacuation(region, [(town, 1)], flood, fire, 0)[0]
+    assert after.path != before.path and after.minutes > before.minutes
+    everywhere = np.ones_like(fire)
+    assert plan_evacuation(region, [(town, 1)], flood, everywhere, 0)[0].shelter is None
+
+
+def test_bridge_is_open_until_water_reaches_the_deck():
+    region, flood, fire = _empty()
+    bridge = next(r for r in region.roads if r.bridge_deck_m == 1.0)
+    assert blocked_reason(region, bridge, flood, fire, 0.5) is None
+    assert blocked_reason(region, bridge, flood, fire, 1.0) == "flood"
+
+
+def test_only_bridges_cross_the_river():
+    region, flood, fire = _empty()
+    for road in region.roads:
+        assert blocked_reason(region, road, flood, fire, 0.0) is None, road
+
+
+def test_allocation_is_optimal_and_complete():
+    demand = {"a": (900.0, 2.0), "b": (400.0, 3.0), "c": (50.0, 0.5)}
+
+    def value(given):
+        return sum(w * coverage(n, need) for n, (w, need) in zip(given, demand.values()))
+
+    plan = allocate(6, demand)
+    best = max((g for g in itertools.product(range(7), repeat=3) if sum(g) == 6), key=value)
+    assert sum(plan.values()) == 6
+    assert value(tuple(plan.values())) == pytest.approx(value(best))
+    assert allocate(5, {}) == {}

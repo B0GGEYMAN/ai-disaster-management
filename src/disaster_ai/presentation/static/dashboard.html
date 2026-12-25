@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI in Disaster Management: drill dashboard</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
+<body>
+  <p class="exercise" role="note"><strong>EXERCISE</strong> Fictional basin, simulated data. Not for operational use.</p>
+  <header>
+    <h1>Basin situation</h1>
+    <p id="clock" class="muted"></p>
+  </header>
+  <p id="error" class="error" role="alert" hidden></p>
+
+  <main>
+    <section class="card map-card" aria-labelledby="map-h">
+      <div class="card-head">
+        <h2 id="map-h">Hazard map</h2>
+        <div id="toggles" class="toggles" role="group" aria-label="Map layers"></div>
+      </div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Map, scrolls sideways on small screens"><svg id="map" viewBox="0 0 840 680" role="group" aria-label="Map of the basin with hazards, towns and evacuation routes"></svg></div>
+      <ul id="map-legend" class="legend"></ul>
+    </section>
+
+    <section class="card" aria-labelledby="alerts-h">
+      <h2 id="alerts-h">Active alerts</h2>
+      <ol id="alerts" class="alerts"></ol>
+    </section>
+
+    <section class="card" aria-labelledby="evac-h">
+      <h2 id="evac-h">Evacuation</h2>
+      <ul id="routes" class="routes"></ul>
+      <h3>Units assigned</h3>
+      <ul id="resources" class="routes"></ul>
+    </section>
+
+    <section class="card wide" aria-labelledby="river-h">
+      <h2 id="river-h">River stage at Alder Ford gauge, metres</h2>
+      <div class="scroll" tabindex="0" role="region" aria-label="River chart, scrolls sideways on small screens"><svg id="hydro" viewBox="0 0 760 270" role="img" aria-label="River stage, last 48 hours and forecast"></svg></div>
+      <ul id="hydro-legend" class="legend"></ul>
+      <div class="scroll"><table class="compact" id="forecast"></table></div>
+    </section>
+
+    <section class="card wide" aria-labelledby="towns-h">
+      <h2 id="towns-h">Risk by town</h2>
+      <div class="scroll"><table id="towns"></table></div>
+      <p class="muted small">Values are modelled probabilities of damaging impact. Two hazards at Watch or above raise the overall level by one step.</p>
+    </section>
+
+    <section class="card full" aria-labelledby="facts-h">
+      <h2 id="facts-h">What the models and sensors report</h2>
+      <dl id="facts" class="facts"></dl>
+    </section>
+  </main>
+  <div id="tip" class="tip" role="status" hidden></div>
+  <script src="/static/dashboard.js"></script>
+</body>
+</html>

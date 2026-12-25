@@ -1,0 +1,119 @@
+# Architecture
+
+Each layer is a subpackage of `disaster_ai` and only passes plain data to the next one: messages,
+rows, arrays, then files. `scenario.py` wires them together for one drill.
+
+```mermaid
+flowchart TB
+    subgraph L1["1. Sensing"]
+        G["River and rain gauges"]
+        W["Weather stations"]
+        S["Seismometers, picking on site"]
+        T["Satellite tiles"]
+    end
+    subgraph L2["2. Ingestion"]
+        B["Message bus: in-process or MQTT"] --> V["Validate and de-duplicate"]
+    end
+    subgraph L3["3. Storage"]
+        DB[("SQLite time series and alerts")]
+        GJ[("GeoJSON layers")]
+    end
+    subgraph L4["4. Processing"]
+        F["Causal gap filling and features"]
+        I["NDVI, NDWI, NBR"]
+    end
+    subgraph L5["5. Intelligence"]
+        FL["River stage and inundation"]
+        FI["FWI, ignition risk, spread"]
+        EQ["Quake location and magnitude"]
+    end
+    subgraph L6["6. Decision"]
+        R["Risk fusion and alert level"] --> C["CAP 1.2 messages"]
+        R --> E["Evacuation routes"]
+        R --> A["Unit allocation"]
+    end
+    subgraph L7["7. Presentation"]
+        API["Read-only REST API"] --> D["Dashboard"]
+    end
+    G --> B
+    W --> B
+    S --> B
+    V --> DB
+    DB --> F
+    T --> I
+    F --> FL
+    F --> FI
+    DB --> EQ
+    FL --> R
+    FI --> R
+    EQ --> R
+    I -. "checks the forecast afterwards" .-> GJ
+    C --> DB
+    E --> GJ
+    DB --> API
+    GJ --> API
+```
+
+## What each layer does
+
+| Layer | Package | Input | Output |
+|---|---|---|---|
+| 1 Sensing | `sensing` | random seed | gauge and weather readings, waveforms, 4-band tiles |
+| 2 Ingestion | `ingestion` | JSON messages or CSV files | validated `Reading` objects, reject counts |
+| 3 Storage | `storage` | readings, alerts, geometry | SQLite tables, GeoJSON files |
+| 4 Processing | `processing` | stored series, tiles | model features, index rasters, water and burn masks |
+| 5 Intelligence | `intelligence` | features, picks | stage forecasts with ranges, ignition probability, burn probability, quake estimate |
+| 6 Decision | `decision` | probabilities per town | alert levels, CAP XML, routes, unit allocation |
+| 7 Presentation | `presentation` | files of one run | REST API and dashboard on 127.0.0.1 |
+
+## Design choices
+
+- **Seismometers send picks, not waveforms.** Each station runs STA/LTA itself and publishes onset
+  time and peak amplitudes. This keeps the messages small, which is what early warning needs.
+- **Satellite tiles skip the bus.** They are large and arrive hours apart, so they go straight to
+  processing. In the drill, a simulated pass 12 hours later is used only to check the forecast.
+- **Causal and offline gap filling are separate functions.** Interpolation looks at values after the
+  gap, so it is never used in front of a forecast.
+- **The decision layer works with probabilities.** It does not know which model produced them, so a
+  model can be replaced without touching alerts or routing.
+- **Roads are judged against the pessimistic extent** (90th percentile flood, 10% fire
+  probability). A town may still use roads within 1.2 km of itself, because it leaves before the
+  hazard arrives. These legs are marked "before impact only".
+- **Every CAP message has status `Exercise`.** There is no code path that sends one as `Actual`.
+
+## REST API
+
+All endpoints are read-only `GET`. Errors are JSON with a 4xx code.
+
+| Path | Returns |
+|---|---|
+| `/api/health` | status and number of readings |
+| `/api/state` | full result of the drill |
+| `/api/region` | towns, shelters, stations, coarse elevation |
+| `/api/layers/<name>` | GeoJSON; names are listed in the 404 message |
+| `/api/readings?sensor=&variable=&limit=` | latest values, at most 5000 |
+| `/api/alerts`, `/api/alerts/<id>.xml` | alert list, one CAP message |
+| `/api/fwi?temp=&rh=&wind=&rain=&month=` | one day of the FWI system; optional `ffmc`, `dmc`, `dc` |
+
+## Using recorded data
+
+`ingestion/csv_loader.py` checks each file against a schema and rejects missing columns, bad types and
+implausible values. Times are read as UTC. Extra columns are ignored.
+
+| File | Columns | Used by |
+|---|---|---|
+| `hydro.csv` | `time`, `stage_m`, one or more `rain_<name>_mm`; hourly | `train --data DIR` |
+| `fire_weather.csv` | `date`, `zone`, `temp_c`, `rh_pct`, `wind_kmh`, `rain_mm`, `wildland` (0 to 1), `dist_town_km`, `ignition` (0 or 1); daily at noon | `train --data DIR` |
+| FIRMS-style hotspots | `latitude`, `longitude`, `acq_date`, `acq_time`, `frp` | `run --hotspots FILE` |
+| USGS-style catalogue | `time`, `latitude`, `longitude`, `depth`, `mag` | `run --quakes FILE` (map only) |
+
+`python -m disaster_ai simulate` writes the first two files, so their format can be copied. Indian
+river-gauge records (for example from CWC) have no single public CSV layout that this project could
+target; rename the columns to the `hydro.csv` layout first.
+
+For a real basin, `region.py` (terrain, river, roads, towns, stations) and `BANKFULL_M` in `config.py`
+must be replaced too. The drill itself always uses the simulated basin, and its forecast expects models
+trained on the same rain gauges.
+
+The MQTT adapter needs `pip install -e ".[mqtt]"` and a broker. It has been tested with a stand-in
+client only, not against a real broker.
