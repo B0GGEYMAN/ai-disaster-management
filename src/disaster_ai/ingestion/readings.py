@@ -41,7 +41,7 @@ class Reading:
         try:
             d = json.loads(payload)
             return cls(str(d["sensor"]), str(d["variable"]), float(d["time"]), float(d["value"]))
-        except (KeyError, TypeError, ValueError) as exc:
+        except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             raise ValueError(f"malformed reading: {exc}") from exc
 
 

@@ -29,7 +29,10 @@ def test_validation(reading, reason):
 
 
 @pytest.mark.parametrize("payload", ["{", "[]", "3", '{"sensor": "x"}',
-                                     '{"sensor":"a","variable":"b","time":"x","value":1}'])
+                                     '{"sensor":"a","variable":"b","time":"x","value":1}',
+                                     '{"sensor":"a","variable":"b","time":1,"value":1' + "0" * 400 + "}",
+                                     "[" * 200_000],
+                         ids=lambda payload: payload[:50])
 def test_malformed_messages(payload):
     with pytest.raises(ValueError):
         Reading.from_json(payload)
