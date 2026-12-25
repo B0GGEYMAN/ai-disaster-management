@@ -83,6 +83,19 @@ def test_frozen_river_gauge_is_not_believed(drill_with):
     assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
 
 
+def test_water_already_there_is_known_without_a_forecast(drill_with, monkeypatch):
+    simulate = scenario.simulate_hydrology
+    storm = (scenario.HYDRO_HOURS - 20, 15, 7.5)
+    monkeypatch.setattr(scenario, "simulate_hydrology",
+                        lambda *args, design_storm: simulate(*args, design_storm=storm))
+    state = drill_with(
+        lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - 24 * HOUR else r)
+    assert state["flood"]["stage_now_m"] > 5 and state["flood"]["forecasts"] == []
+    towns = {t["name"]: t for t in state["towns"]}
+    assert towns["Alder Ford"]["hazard_levels"]["flood"] == 3  # under water now
+    assert towns["Highmoor"]["probabilities"]["flood"] is None  # dry now, later unknown
+
+
 def test_a_lost_message_does_not_mix_up_two_picks(tmp_path):
     """SEIS-1 saw two waves; the first one's pv2 never arrived."""
     store = scenario.Store(tmp_path / "t.sqlite")

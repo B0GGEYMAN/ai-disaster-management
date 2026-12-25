@@ -14,7 +14,7 @@ from scipy.spatial import ConvexHull
 
 from .config import BANKFULL_M, LEVELS, SEED
 from .decision.cap import Alert, Area, check, to_xml
-from .decision.fusion import TownRisk
+from .decision.fusion import TownRisk, level_from_probability
 from .decision.resources import plan_resources
 from .decision.routing import blocked_reason, plan_evacuation
 from .ingestion.bus import LocalBus
@@ -204,7 +204,7 @@ def _alerts(region, risks, polygons, seed, routes) -> list[Alert]:
                 lon, lat = to_lonlat(places[r.town].x, places[r.town].y, region.grid)
                 circles.append((float(lat), float(lon), 2.0))
             hours = 1 if hazard == "earthquake" else 12
-            top = max(r.probabilities[hazard] for r in hit)
+            top = np.max([r.probabilities[hazard] for r in hit])  # NaN if any is unknown
             instruction = advice[3 - level]
             stuck = [places[r.town].name for r in hit if r.town in cut_off]
             if level == 3 and hazard in _NO_ROUTE and stuck:
@@ -258,7 +258,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1])
     # A forecast needs the river level and at least one of the rain gauges.
     rain_gauges = {s.id for s in region.stations.values() if s.kind == "rain"}
-    flood_known = np.isfinite(stage_now) and not rain_gauges <= unusable.keys()
+    stage_known = np.isfinite(stage_now)
+    flood_known = stage_known and not rain_gauges <= unusable.keys()
     forecasts = []
     for lead in models["flood"].leads if flood_known else ():
         mid = float(models["flood"].predict(hydro, lead)[-1])
@@ -304,18 +305,20 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
 
     # 6 decision
     levels = [(f["p10"], f["mid"], f["p90"]) for f in forecasts]
-    levels += [(stage_now,) * 3] if flood_known else []
+    levels += [(stage_now,) * 3] if stage_known else []
     risks = []
     for t in region.towns:
         near = region.disc(t.x, t.y, 0.75)
         ground = float(np.quantile(region.hand[near], 0.2))
         flood_p = max([exceedance_probability(*level, BANKFULL_M + ground) for level in levels],
                       default=np.nan)
+        if not flood_known and level_from_probability(flood_p) == 0:
+            flood_p = np.nan  # dry now, but nobody can say for how long
         fire_p = float(burn_p[near].max())
         probs = {"flood": flood_p, "wildfire": fire_p, "earthquake": 0.0}
         notes = {
             "flood": f"{flood_p:.0%} chance of water in low parts of town within 12 h."
-            if flood_known else "No usable river or rain readings: flood risk unknown.",
+            if np.isfinite(flood_p) else "No usable river or rain readings: flood risk unknown.",
             "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h.",
             "earthquake": "No event detected.",
         }
@@ -334,7 +337,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     fire_zone = burn_p >= 0.1
     # Without a forecast no bridge can be called safe.
     depth = max(high_stage - BANKFULL_M, 0.0) if flood_known else np.inf
-    depth_now = max(stage_now - BANKFULL_M, 0.0) if flood_known else np.inf
+    depth_now = max(stage_now - BANKFULL_M, 0.0) if stage_known else np.inf
     leave = [(places[r.town], r.score) for r in risks
              if max(r.hazard_levels["flood"], r.hazard_levels["wildfire"]) >= 2]
     routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth,
@@ -368,7 +371,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "flood_forecast": [
             geojson.mask(flood_possible, {"kind": "possible", "stage_m": round(high_stage, 2)}),
             geojson.mask(flood_likely, {"kind": "likely", "stage_m": round(likely_stage, 2)})]
-        if flood_known else [],
+        if stage_known else [],
         "flood_observed": [geojson.mask(wet_seen, {"method": "NDWI, Otsu threshold"})],
         "fire_spread": [geojson.mask(burn_p >= p, {"min_probability": p}) for p in (0.1, 0.5)],
         "burned_observed": [geojson.mask(burn_seen, {"method": "dNBR >= 0.27"})],
@@ -393,7 +396,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "ingestion": {"messages": len(messages), "counts": service.counts,
                       "stored": store.count()},
         "sensors_without_data": unusable,
-        "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now if np.isfinite(stage_now) else None,
+        "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now if stage_known else None,
                   "forecasts": forecasts,
                   "outcome": [[t.timestamp(), round(float(v), 2)] for t, v in
                               hydro_true["stage_true"].loc[NOW:].items()]},
