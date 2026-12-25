@@ -119,15 +119,13 @@ def _unusable_sensors(store: Store) -> dict[str, str]:
     return out
 
 
-def _hydro_from_store(store: Store, unusable: dict[str, str]) -> pd.DataFrame:
+def _hydro_from_store(store: Store) -> pd.DataFrame:
     """Hourly table up to NOW; a reading counts for the nearest full hour."""
     cols = {"stage_m": store.series("RIVER-1", "stage_m")}
     cols |= {f"rain_{k}_mm": store.series(f"RAIN-{k.upper()}", "rain_mm") for k in "abc"}
     index = pd.date_range(NOW - pd.Timedelta(hours=HYDRO_HOURS - 1), NOW, freq="h", name="time")
     hydro = pd.DataFrame({c: s.groupby(s.index.round("h")).last() for c, s in cols.items()})
     hydro = hydro.reindex(index)
-    if unusable.get("RIVER-1") == "frozen":
-        hydro.iloc[-FROZEN_READINGS:, hydro.columns.get_loc("stage_m")] = np.nan
     # The model takes an empty newest hour for a dry one. While every gauge is late, but not yet
     # silent, assume that it still rains as last reported.
     rain = [c for c in cols if c != "stage_m"]
@@ -258,14 +256,14 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
 
     # 4 processing
     unusable = _unusable_sensors(store)
-    hydro, fire = _hydro_from_store(store, unusable), _fire_from_store(store)
+    hydro, fire = _hydro_from_store(store), _fire_from_store(store)
     today = fire[fire["date"] == NOW.normalize()].set_index("zone")
 
     # 5 intelligence: flood
-    stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1])
+    stage_known = "RIVER-1" not in unusable
+    stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1]) if stage_known else np.nan
     # A forecast needs the river level and at least one of the rain gauges.
     rain_gauges = {s.id for s in region.stations.values() if s.kind == "rain"}
-    stage_known = np.isfinite(stage_now)
     flood_known = stage_known and not rain_gauges <= unusable.keys()
     forecasts = []
     for lead in models["flood"].leads if flood_known else ():

@@ -50,6 +50,19 @@ def test_silent_river_gauge_is_reported_as_unknown_not_as_safe(drill_with, tmp_p
     assert "flood risk unknown" in scenario.format_state(state)
 
 
+def test_a_river_gauge_listed_as_silent_is_not_used(drill_with):
+    """The last reading is 6 h 1 min old, which rounds to the 6 h that may still be carried on."""
+    def late(r):
+        if r.sensor != "RIVER-1":
+            return r
+        time = r.time - 60
+        return None if time > NOW - 6 * HOUR else scenario.Reading(r.sensor, r.variable, time, r.value)
+
+    state = drill_with(late)
+    assert state["sensors_without_data"] == {"RIVER-1": "silent"}
+    assert state["flood"]["stage_now_m"] is None and state["flood"]["forecasts"] == []
+
+
 def test_no_bridge_is_trusted_without_a_river_level(drill_with):
     state = drill_with(
         lambda r: None if r.sensor == "RIVER-1" and r.time > NOW - 8 * HOUR else r)
