@@ -1,5 +1,6 @@
 """Turns per-hazard probabilities into per-town alert levels."""
 
+import math
 from dataclasses import dataclass, field
 
 from ..config import LEVELS
@@ -11,14 +12,16 @@ SEVERITY = {"flood": 0.8, "wildfire": 0.9, "earthquake": 1.0}
 
 
 def level_from_probability(p: float) -> int:
-    """0 Normal, 1 Advisory, 2 Watch, 3 Warning."""
+    """0 Normal, 1 Advisory, 2 Watch, 3 Warning. NaN (no data) is Advisory, never Normal."""
+    if math.isnan(p):
+        return 1
     return sum(p >= t for t in THRESHOLDS)
 
 
 @dataclass
 class TownRisk:
     town: str
-    probabilities: dict[str, float]  # hazard -> probability of damaging impact
+    probabilities: dict[str, float]  # hazard -> probability of damaging impact, NaN if unknown
     notes: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -27,10 +30,11 @@ class TownRisk:
 
     @property
     def score(self) -> float:
-        """1 - prod(1 - p * severity): any harm, treating the hazards as independent."""
+        """1 - prod(1 - p * severity) over the known hazards, treated as independent."""
         keep = 1.0
         for hazard, p in self.probabilities.items():
-            keep *= 1 - p * SEVERITY[hazard]
+            if not math.isnan(p):
+                keep *= 1 - p * SEVERITY[hazard]
         return 1 - keep
 
     @property
@@ -44,5 +48,6 @@ class TownRisk:
     def as_dict(self) -> dict:
         return {"town": self.town, "level": self.level, "level_name": LEVELS[self.level],
                 "score": round(self.score, 3),
-                "probabilities": {h: round(p, 3) for h, p in self.probabilities.items()},
+                "probabilities": {h: None if math.isnan(p) else round(p, 3)
+                                  for h, p in self.probabilities.items()},
                 "hazard_levels": self.hazard_levels, "notes": self.notes}

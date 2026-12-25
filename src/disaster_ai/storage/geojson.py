@@ -42,4 +42,5 @@ def collection(features: list[dict]) -> dict:
 
 
 def write(path: str | Path, features: list[dict]) -> None:
-    Path(path).write_text(json.dumps(collection(features), separators=(",", ":")), "utf-8")
+    Path(path).write_text(json.dumps(collection(features), separators=(",", ":"),
+                                     allow_nan=False), "utf-8")

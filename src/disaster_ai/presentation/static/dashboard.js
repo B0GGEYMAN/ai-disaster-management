@@ -4,7 +4,7 @@
 const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const LEVEL_COLOURS = ["--normal", "--advisory", "--watch", "--warning"].map(css);
-const pct = (p) => (p < 0.005 ? "0%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
+const pct = (p) => (p === null ? "no data" : p < 0.005 ? "0%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
 
 function svg(tag, attrs = {}, parent, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -292,7 +292,8 @@ function drawHydro(state, readings) {
   const chart = $("hydro"), W = 760, H = 270, m = { l: 34, r: 92, t: 12, b: 28 };
   const now = Date.parse(state.now) / 1000, f = state.flood;
   const past = readings.readings.map((r) => [r.time, r.value]).filter((p) => p[0] >= now - 48 * 3600);
-  const mid = [[now, f.stage_now_m], ...f.forecasts.map((q) => [now + q.lead_h * 3600, q.mid])];
+  const known = f.stage_now_m !== null; // null: the gauge has been silent, so there is no forecast
+  const mid = known ? [[now, f.stage_now_m], ...f.forecasts.map((q) => [now + q.lead_h * 3600, q.mid])] : [];
   const end = now + 12 * 3600, outcome = f.outcome.filter((p) => p[0] <= end);
   const top = Math.ceil(Math.max(f.bankfull_m, ...past.map((p) => p[1]), ...outcome.map((p) => p[1]), ...f.forecasts.map((q) => q.p90)) + 0.3);
   const x = (t) => m.l + (t - (now - 48 * 3600)) / (60 * 3600) * (W - m.l - m.r);
@@ -308,7 +309,8 @@ function drawHydro(state, readings) {
     svg("text", { x: x(now + h * 3600), y: H - 8, "text-anchor": "middle", "font-size": 12, fill: "#5c5c5c" }, chart, h === 0 ? "now" : `${h > 0 ? "+" : "−"}${Math.abs(h)} h`);
   svg("path", { d: `M${x(now)} ${m.t}V${H - m.b}`, stroke: "#c2c2c2" }, chart);
   const band = [...mid.map((p, i) => [p[0], i ? f.forecasts[i - 1].p90 : p[1]]), ...mid.map((p, i) => [p[0], i ? f.forecasts[i - 1].p10 : p[1]]).reverse()];
-  svg("path", { d: path(band) + "Z", fill: "var(--flood)", "fill-opacity": 0.15 }, chart);
+  if (known) svg("path", { d: path(band) + "Z", fill: "var(--flood)", "fill-opacity": 0.15 }, chart);
+  else svg("text", { x: x(now) - 8, y: m.t + 14, "text-anchor": "end", "font-size": 13, "font-weight": 600 }, chart, "No usable river level for 6 h or more: flood risk unknown");
   svg("path", { d: `M${m.l} ${y(f.bankfull_m)}H${W - m.r}`, stroke: "#5c5c5c", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, chart);
   svg("text", { x: W - m.r + 6, y: y(f.bankfull_m) + 4, "font-size": 12 }, chart, `Bankfull ${f.bankfull_m} m`);
   svg("path", { d: path(outcome), stroke: "#8a8a8a", "stroke-width": 2, fill: "none", "stroke-dasharray": "2 4" }, chart);
@@ -322,7 +324,9 @@ function drawHydro(state, readings) {
   hit.addEventListener("pointermove", (e) => {
     const box = chart.getBoundingClientRect();
     const t = now - 48 * 3600 + ((e.clientX - box.left) / box.width * W - m.l) / (W - m.l - m.r) * 60 * 3600;
-    const p = nearest(t > now ? mid.slice(1) : past, t), i = mid.indexOf(p) - 1;
+    const pts = t > now ? mid.slice(1) : past;
+    if (!pts.length) return;
+    const p = nearest(pts, t), i = mid.indexOf(p) - 1;
     cross.setAttribute("d", `M${x(p[0])} ${m.t}V${H - m.b}`);
     cross.setAttribute("visibility", "visible");
     const when = new Date(p[0] * 1000).toISOString().slice(5, 16).replace("T", " ");

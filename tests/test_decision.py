@@ -20,6 +20,13 @@ def test_levels():
     assert double.score == pytest.approx(1 - (1 - 0.24) * (1 - 0.27))
 
 
+def test_missing_probability_is_never_normal():
+    unknown = TownRisk("T", {"flood": float("nan"), "wildfire": 0.0})
+    assert unknown.hazard_levels == {"flood": 1, "wildfire": 0} and unknown.level == 1
+    assert unknown.score == 0  # what is known still ranks the towns
+    assert unknown.as_dict()["probabilities"] == {"flood": None, "wildfire": 0.0}
+
+
 def _alert(**changes):
     now = datetime(2026, 8, 20, 14, tzinfo=timezone.utc)
     base = dict(identifier="DEMO-1", hazard="flood", level=3, sent=now,
