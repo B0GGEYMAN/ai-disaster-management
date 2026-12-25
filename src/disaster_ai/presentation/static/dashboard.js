@@ -321,11 +321,12 @@ function drawHydro(state, readings) {
   const cross = svg("path", { stroke: "#191919", "stroke-width": 1, visibility: "hidden" }, chart);
   const hit = svg("rect", { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: "transparent" }, chart);
   const nearest = (pts, t) => pts.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a));
+  const hide = () => { $("tip").hidden = true; cross.setAttribute("visibility", "hidden"); };
   hit.addEventListener("pointermove", (e) => {
     const box = chart.getBoundingClientRect();
     const t = now - 48 * 3600 + ((e.clientX - box.left) / box.width * W - m.l) / (W - m.l - m.r) * 60 * 3600;
     const pts = t > now ? mid.slice(1) : past;
-    if (!pts.length) return;
+    if (!pts.length) return hide();
     const p = nearest(pts, t), i = mid.indexOf(p) - 1;
     cross.setAttribute("d", `M${x(p[0])} ${m.t}V${H - m.b}`);
     cross.setAttribute("visibility", "visible");
@@ -336,7 +337,7 @@ function drawHydro(state, readings) {
     b.style.left = `${Math.min(e.clientX + 14, innerWidth - b.offsetWidth - 8)}px`;
     b.style.top = `${e.clientY + 14}px`;
   });
-  hit.addEventListener("pointerleave", () => { $("tip").hidden = true; cross.setAttribute("visibility", "hidden"); });
+  hit.addEventListener("pointerleave", hide);
 
   legend($("hydro-legend"), [
     ["Measured", strokeKey({ stroke: "var(--flood-deep)", "stroke-width": 2 })],
@@ -405,11 +406,11 @@ function panels(state, alerts, region) {
     ["Mean modelled burn", `${w.mean_burned_km2} km²`, `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.`],
     ["Sensor messages stored", state.ingestion.stored.toLocaleString("en"),
       `Rejected ${rejected.reduce((s, [, n]) => s + n, 0)}: ${rejected.map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`).join(", ")}.`],
-    ["Sensors without usable data", silent.length ? String(silent.length) : "None",
-      silent.length ? `${silent.map(([id, why]) => `${id} ${why}`).join(", ")}. Values that depend on them are estimated or unknown.` : "All river, rain and weather stations have reported recently."],
-    ["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
-      `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`],
   ];
+  if (v.forecast_iou) facts.push(["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
+    `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`]);
+  if (silent.length) facts.push(["Sensors without usable data", String(silent.length),
+    `${silent.map(([id, why]) => `${id} ${why}`).join(", ")}. Values that depend on them are estimated or unknown.`]);
   for (const [term, value, note] of facts) {
     const box = el("div", undefined, $("facts"));
     el("dt", term, box);

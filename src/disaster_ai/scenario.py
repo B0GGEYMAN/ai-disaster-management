@@ -416,7 +416,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
             "map_iou": {"flood": round(iou(wet_truth, wet_seen, seen), 3),
                         "burned": round(iou(burn_truth & ~wet_truth, burn_seen, seen), 3)},
             "forecast_iou": {"flood_likely": round(iou(wet_seen, flood_likely, seen), 3),
-                             "flood_possible": round(iou(wet_seen, flood_possible, seen), 3)}},
+                             "flood_possible": round(iou(wet_seen, flood_possible, seen), 3)}
+            if flood_known else None},
         "towns": [{**r.as_dict(), "name": places[r.town].name,
                    "population": places[r.town].population} for r in risks],
         "routes": [r.as_dict() for r in routes],
@@ -469,8 +470,9 @@ def format_state(state: dict) -> str:
         lines.append(f"{p['unit']}: " + (", ".join(
             f"{names[t]} {n}" for t, n in p["allocation"].items()) or "none needed"))
     v = state["verification"]
-    lines.append(f"check against satellite pass +{v['hours_after']} h: flood extent IoU "
-                 f"{v['forecast_iou']['flood_likely']:.2f} (likely), "
-                 f"{v['forecast_iou']['flood_possible']:.2f} (possible)")
+    if v["forecast_iou"]:
+        lines.append(f"check against satellite pass +{v['hours_after']} h: flood extent IoU "
+                     f"{v['forecast_iou']['flood_likely']:.2f} (likely), "
+                     f"{v['forecast_iou']['flood_possible']:.2f} (possible)")
     lines.append(f"{state['alerts']} CAP alerts, {state['roads_closed']} roads closed")
     return "\n".join(lines)

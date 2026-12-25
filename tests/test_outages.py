@@ -46,6 +46,7 @@ def test_silent_river_gauge_is_reported_as_unknown_not_as_safe(drill_with, tmp_p
         _strict_json(layer)
     flood_alerts = list((tmp_path / "cap").glob("*flood-1.xml"))
     assert len(flood_alerts) == 1 and check(flood_alerts[0].read_text("utf-8")) == []
+    assert state["verification"]["forecast_iou"] is None  # nothing was forecast, so no score
     assert "flood risk unknown" in scenario.format_state(state)
 
 
