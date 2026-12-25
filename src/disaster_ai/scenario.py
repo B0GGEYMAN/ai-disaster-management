@@ -230,7 +230,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     out = Path(out_dir)
     (out / "layers").mkdir(parents=True, exist_ok=True)
     (out / "cap").mkdir(exist_ok=True)
-    for old in (*out.glob("cap/*.xml"), *out.glob("layers/*.geojson"), out / "drill.sqlite"):
+    for old in (out / "state.json", *out.glob("cap/*.xml"), *out.glob("layers/*.geojson"),
+                out / "drill.sqlite"):
         old.unlink(missing_ok=True)
     region = demo_region()
     places = region.places
@@ -378,10 +379,11 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     }
     if quakes_csv:
         table = load_csv(quakes_csv, "usgs_quakes")
+        table = table.dropna(subset=["longitude", "latitude", "mag"])
         x, y = to_xy(table["longitude"], table["latitude"], region.grid)
         layers["catalogue"] = [
             geojson.point(a, b, {"magnitude": float(m), "time": str(t)})
-            for a, b, m, t in zip(x, y, table["mag"], table["time"]) if np.isfinite(m)]
+            for a, b, m, t in zip(x, y, table["mag"], table["time"])]
     for name, features in layers.items():
         geojson.write(out / "layers" / f"{name}.geojson", features)
 
