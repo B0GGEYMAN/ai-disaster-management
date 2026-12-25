@@ -253,10 +253,12 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         actual = float(hydro_true["stage_true"].loc[NOW + pd.Timedelta(hours=lead)])
         forecasts.append({"lead_h": lead, "p10": min(low, mid), "mid": mid, "p90": max(high, mid),
                           "simulated_outcome": actual})
-    likely_stage = max((f["mid"] for f in forecasts), default=np.nan)
-    high_stage = max((f["p90"] for f in forecasts), default=np.nan)
+    # The present level counts too: behind the crest it is higher than any forecast.
+    likely_stage = max([stage_now, *(f["mid"] for f in forecasts)])
+    high_stage = max([stage_now, *(f["p90"] for f in forecasts)])
     flood_likely = inundation(region.hand, region.river, likely_stage, BANKFULL_M)
     flood_possible = inundation(region.hand, region.river, high_stage, BANKFULL_M)
+    flood_now = inundation(region.hand, region.river, stage_now, BANKFULL_M)
 
     # 5 intelligence: wildfire
     ignition_p = models["fire"].predict(today.reset_index())
@@ -288,12 +290,14 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     seen = np.isfinite(post["green"]) & np.isfinite(pre["green"])
 
     # 6 decision
+    levels = [(f["p10"], f["mid"], f["p90"]) for f in forecasts]
+    levels += [(stage_now,) * 3] if flood_known else []
     risks = []
     for t in region.towns:
         near = region.disc(t.x, t.y, 0.75)
         ground = float(np.quantile(region.hand[near], 0.2))
-        flood_p = max((exceedance_probability(f["p10"], f["mid"], f["p90"], BANKFULL_M + ground)
-                       for f in forecasts), default=np.nan)
+        flood_p = max([exceedance_probability(*level, BANKFULL_M + ground) for level in levels],
+                      default=np.nan)
         fire_p = float(burn_p[near].max())
         probs = {"flood": flood_p, "wildfire": fire_p, "earthquake": 0.0}
         notes = {
@@ -317,9 +321,11 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     fire_zone = burn_p >= 0.1
     # Without a forecast no bridge can be called safe.
     depth = max(high_stage - BANKFULL_M, 0.0) if flood_known else np.inf
+    depth_now = max(stage_now - BANKFULL_M, 0.0) if flood_known else np.inf
     leave = [(places[r.town], r.score) for r in risks
              if max(r.hazard_levels["flood"], r.hazard_levels["wildfire"]) >= 2]
-    routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth)
+    routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth,
+                             now=(flood_now, ignition, depth_now))
     population = {t.id: t.population for t in region.towns}
     resources = plan_resources(risks, population)
     polygons = {"flood": _hull(flood_likely, region), "wildfire": _hull(fire_zone, region)}
@@ -442,7 +448,8 @@ def format_state(state: dict) -> str:
     for r in state["routes"]:
         early = ", before impact only" if r["starts_in_hazard"] else ""
         goal = (f"{' > '.join(r['path'])} ({r['km']} km, {r['minutes']} min{early})" if r["shelter"]
-                else "NO ROAD ROUTE: needs another plan")
+                else "NO ROOM in any shelter it can reach: needs another plan"
+                if r["reason"] == "shelters_full" else "NO ROAD ROUTE: needs another plan")
         lines.append(f"evacuate {names[r['town']]}: {goal}")
     for p in state["resources"]:
         lines.append(f"{p['unit']}: " + (", ".join(

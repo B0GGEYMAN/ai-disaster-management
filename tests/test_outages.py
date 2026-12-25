@@ -97,3 +97,23 @@ def test_late_timestamps_are_still_used(drill_with, drill):
     state = drill_with(
         lambda r: scenario.Reading(r.sensor, r.variable, r.time + lag.get(r.variable, 0), r.value))
     assert state["flood"] == drill[1]["flood"] and state["wildfire"] == drill[1]["wildfire"]
+
+
+def test_falling_river_still_counts_the_water_that_is_there_now(models, tmp_path, monkeypatch):
+    """After the crest the forecast is lower than the present level."""
+    simulate = scenario.simulate_hydrology
+    storm = (scenario.HYDRO_HOURS - 20, 15, 7.5)
+    monkeypatch.setattr(scenario, "simulate_hydrology",
+                        lambda *args, design_storm: simulate(*args, design_storm=storm))
+    state = scenario.run_scenario(models, tmp_path, seed=42)
+    now = state["flood"]["stage_now_m"]
+    assert now > max(f["mid"] for f in state["flood"]["forecasts"]) > scenario.BANKFULL_M
+    layer = json.loads((tmp_path / "layers/flood_forecast.geojson").read_text())["features"]
+    assert all(f["properties"]["stage_m"] >= round(now, 2) for f in layer)
+    region = scenario.demo_region()
+    wet = scenario.inundation(region.hand, region.river, now, scenario.BANKFULL_M)
+    roads = {frozenset((r.a, r.b)): r for r in region.roads}
+    for route in state["routes"]:
+        for leg in zip(route["path"], route["path"][1:]):
+            assert scenario.blocked_reason(region, roads[frozenset(leg)], wet, wet & False,
+                                           now - scenario.BANKFULL_M) is None
