@@ -171,6 +171,14 @@ def test_water_already_there_is_known_without_a_forecast(drill_with, monkeypatch
     assert towns["Highmoor"]["probabilities"]["flood"] is None  # dry now, later unknown
 
 
+def test_no_picks_is_not_presented_as_proof_of_quiet(drill_with):
+    """Seismometers only send picks, so the store cannot tell a dead one from a quiet day."""
+    state = drill_with(lambda r: None if r.sensor.startswith("SEIS") else r)
+    assert state["earthquake"] is None
+    assert all("would look the same" in t["notes"]["earthquake"] for t in state["towns"])
+    assert "would look the same" in scenario.format_state(state)
+
+
 def test_a_lost_message_does_not_mix_up_two_picks(tmp_path):
     """SEIS-1 saw two waves; the first one's pv2 never arrived."""
     store = scenario.Store(tmp_path / "t.sqlite")

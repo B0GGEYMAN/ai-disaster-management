@@ -333,7 +333,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
             if np.isfinite(flood_p) else "No usable river or rain readings: flood risk unknown.",
             "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h."
             if np.isfinite(fire_p) else "No usable weather readings: wildfire risk unknown.",
-            "earthquake": "No event detected.",
+            "earthquake": "No event detected. Silent seismometers would look the same.",
         }
         if estimate:
             r = float(np.sqrt((t.x - estimate.x) ** 2 + (t.y - estimate.y) ** 2 + estimate.depth**2))
@@ -473,7 +473,8 @@ def format_state(state: dict) -> str:
     else:
         lines.append("wildfire: no usable weather readings, risk unknown")
     q = state["earthquake"]
-    lines.append("earthquake: no event" if q is None else
+    lines.append("earthquake: no event detected; silent seismometers would look the same"
+                 if q is None else
                  f"earthquake: M{q['magnitude']:.1f} estimated (true {q['true_magnitude']}), "
                  f"epicentre off by {q['epicentre_error_km']} km, alert {q['alert_delay_s']} s "
                  "after origin")

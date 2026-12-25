@@ -89,6 +89,8 @@ flowchart TB
   - *Wildfire* is unknown if every weather station has been silent for more than 24 h. Routes then avoid
     only what burns now, because the spread cannot be modelled. If some stations report, a silent one
     takes their mean for that day.
+  - *Earthquake* cannot be treated this way. Seismometers only send picks, so eight dead ones look like a
+    quiet day. The town notes, the terminal and the dashboard say so.
   - What is there now still counts: a town that is under water at the measured river level, or that has a
     fire in it, stays at Warning.
 - **Every CAP message has status `Exercise`.** There is no code path that sends one as `Actual`.

@@ -401,7 +401,7 @@ function panels(state, alerts, region) {
   const rejected = Object.entries(counts).filter(([k]) => k !== "accepted");
   const facts = [
     ["Earthquake already under way", q ? `M${q.magnitude.toFixed(1)}` : "None",
-      q ? `Alert ${q.alert_delay_s} s after origin. The simulated truth is M${q.true_magnitude}, ${q.epicentre_error_km} km away. This is warning, not prediction.` : "No associated picks."],
+      q ? `Alert ${q.alert_delay_s} s after origin. The simulated truth is M${q.true_magnitude}, ${q.epicentre_error_km} km away. This is warning, not prediction.` : "No associated picks. Silent seismometers would look the same."],
     ["Highest fire weather index", worst ? `${worst.fwi}, ${worst.class}` : "No data",
       worst ? `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.` : "No usable weather readings: wildfire risk unknown."],
     ["Mean modelled burn", worst ? `${w.mean_burned_km2} km²` : "No data",
