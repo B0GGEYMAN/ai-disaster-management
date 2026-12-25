@@ -86,6 +86,10 @@ flowchart TB
   - *Flood* is unknown if the river gauge is silent for more than 6 h or shows the same value 12 times, or
     if all rain gauges are silent for more than 2 h. No bridge counts as open then. Up to those 2 h, the
     last reported rain is assumed to go on.
+  - A river that is really steady can look like a frozen gauge. The simulated gauge has 3 cm of noise, so
+    it never does. A real gauge that rounds to 1 cm may repeat a value for 12 h in dry weather: on the
+    simulated river, in 5% of all hours with 3 mm of noise and in 42% without any. The result is an
+    Advisory too many. `FROZEN_READINGS` in `scenario.py` has to be raised for such a gauge.
   - *Wildfire* is unknown if every weather station has been silent for more than 24 h. Routes then avoid
     only what burns now, because the spread cannot be modelled. If some stations report, a silent one
     takes their mean for that day.
