@@ -33,6 +33,17 @@ def _strict_json(path):
     return json.loads(path.read_text("utf-8"), parse_constant=refuse)
 
 
+def _fire_in(town, folder):
+    """Hotspot file with a fire in each of the four raster cells that meet at the town."""
+    place, path = scenario.demo_region().places[town], folder / "hotspots.csv"
+    rows = ["latitude,longitude,acq_date,acq_time,frp"]
+    for dx, dy in ((-0.2, -0.2), (-0.2, 0.2), (0.2, -0.2), (0.2, 0.2)):
+        lon, lat = scenario.to_lonlat(place.x + dx, place.y + dy)
+        rows.append(f"{lat},{lon},2026-08-20,1300,50")
+    path.write_text("\n".join(rows))
+    return path
+
+
 def test_silent_river_gauge_is_reported_as_unknown_not_as_safe(drill_with, tmp_path):
     state = drill_with(
         lambda r: None if r.sensor == "RIVER-1" and r.time > NOW - 8 * HOUR else r)
@@ -109,13 +120,26 @@ def test_wildfire_risk_is_unknown_without_any_weather_station(drill_with, tmp_pa
     assert "wildfire: no usable weather readings, risk unknown" in scenario.format_state(state)
 
 
+def test_nobody_is_routed_through_a_fire_that_burns_at_home(drill_with, tmp_path, monkeypatch):
+    """Near home the forecast is ignored, so only the present fire can close these roads."""
+    monkeypatch.setattr(scenario, "FIRE_HOURS", 0)  # no spread, which could close them as well
+    state = drill_with(lambda r: r, hotspots_csv=_fire_in("T8", tmp_path))
+    (route,) = (r for r in state["routes"] if r["town"] == "T8")
+    assert route["shelter"] is None and route["reason"] == "no_road"
+
+
+def test_router_is_told_that_the_present_river_level_is_unknown(drill_with, monkeypatch):
+    """It must not take silence for low water at a bridge that is close to home."""
+    seen, plan = {}, scenario.plan_evacuation
+    monkeypatch.setattr(scenario, "plan_evacuation",
+                        lambda *args, now: seen.update(depth=now[2]) or plan(*args, now=now))
+    drill_with(lambda r: None if r.sensor == "RIVER-1" else r)
+    assert seen["depth"] == float("inf")
+
+
 def test_fire_already_in_town_is_known_without_weather(drill_with, tmp_path):
-    town = scenario.demo_region().places["T8"]
-    lon, lat = scenario.to_lonlat(town.x, town.y)
-    hotspots = tmp_path / "hotspots.csv"
-    hotspots.write_text("latitude,longitude,acq_date,acq_time,frp\n"
-                        f"{lat},{lon},2026-08-20,1300,50\n")
-    state = drill_with(lambda r: None if r.sensor.startswith("WX") else r, hotspots_csv=hotspots)
+    state = drill_with(lambda r: None if r.sensor.startswith("WX") else r,
+                       hotspots_csv=_fire_in("T8", tmp_path))
     levels = {t["town"]: t["hazard_levels"]["wildfire"] for t in state["towns"]}
     assert levels.pop("T8") == 3 and set(levels.values()) == {1}
 
