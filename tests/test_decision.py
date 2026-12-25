@@ -9,8 +9,9 @@ import pytest
 from disaster_ai.decision import cap
 from disaster_ai.decision.fusion import TownRisk, level_from_probability
 from disaster_ai.decision.resources import allocate, coverage
-from disaster_ai.decision.routing import blocked_reason, plan_evacuation
+from disaster_ai.decision.routing import Route, blocked_reason, plan_evacuation
 from disaster_ai.region import demo_region
+from disaster_ai.scenario import _alerts
 
 
 def test_levels():
@@ -54,6 +55,28 @@ def test_cap_check_finds_problems():
     assert cap.check(good.replace("DEMO-1", "DEMO 1"))
     assert cap.check(good.replace("14:00:00-00:00", "14:00:00Z"))
     assert cap.check(good.replace("45.0000,-30.0000 45.0000,-29.0000", "45.0000,-29.0000"))
+
+
+def test_cap_time_needs_a_time_zone():
+    india = timezone(timedelta(hours=5, minutes=30))
+    assert cap.cap_time(datetime(2026, 8, 20, 19, 30, tzinfo=india)) == "2026-08-20T14:00:00-00:00"
+    with pytest.raises(ValueError, match="time zone"):
+        cap.cap_time(datetime(2026, 8, 20, 14))
+
+
+def test_warning_does_not_send_a_town_to_a_route_it_does_not_have():
+    region = demo_region()
+    risks = [TownRisk(t, {"flood": 0.9}, {"flood": "note"}) for t in ("T1", "T2")]
+    routed = Route("T2", "S2", ["T2", "J2", "S2"], 25.0, 27.0, 9500)
+    cut_off = [Route(t, None, [t], None, None, 1, reason="no_road") for t in ("T1", "T2")]
+
+    def instruction(routes):
+        return _alerts(region, risks, {}, 1, routes)[0].instruction
+
+    some = instruction([cut_off[0], routed])
+    assert "marked route" in some and "Alder Ford: no safe road" in some and "Brookmere" not in some
+    none = instruction(cut_off)
+    assert "marked route" not in none and "Alder Ford, Brookmere: no safe road" in none
 
 
 def _empty():

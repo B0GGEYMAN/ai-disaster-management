@@ -67,6 +67,8 @@ class Alert:
 
 def cap_time(t: datetime) -> str:
     """CAP needs a numeric offset; 'Z' is not allowed and UTC is written -00:00."""
+    if t.tzinfo is None:
+        raise ValueError("CAP times need a time zone")
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S-00:00")
 
 

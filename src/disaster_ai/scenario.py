@@ -146,14 +146,15 @@ def _fire_from_store(store: Store) -> pd.DataFrame:
 
 
 def _picks_from_store(store: Store) -> list[Pick]:
+    """Picks for which all five values arrived; they belong together by their time stamp."""
     picks = []
     for i in range(len(STATIONS_XY)):
-        rows = {v: store.latest(f"SEIS-{i + 1}", v)
-                for v in ("p_pick", "p_delay", "pv1", "pv2", "pv3")}
-        for ratio, delay, *pv in zip(*rows.values()):
-            t = ratio["time"] - NOW.timestamp()
-            picks.append(Pick(i, t, t + delay["value"], ratio["value"],
-                              tuple(v["value"] for v in pv)))
+        values = [{r["time"]: r["value"] for r in store.latest(f"SEIS-{i + 1}", v)}
+                  for v in ("p_pick", "p_delay", "pv1", "pv2", "pv3")]
+        for time in sorted(set.intersection(*map(set, values))):
+            ratio, delay, *pv = (v[time] for v in values)
+            t = time - NOW.timestamp()
+            picks.append(Pick(i, t, t + delay, ratio, tuple(pv)))
     return picks
 
 
@@ -183,9 +184,14 @@ _ADVICE = {
 }
 
 
-def _alerts(region, risks, polygons, seed) -> list[Alert]:
+_NO_ROUTE = {"flood": "Go to an upper floor or high ground and wait to be collected.",
+             "wildfire": "Go to a solid building or open bare ground and wait to be collected."}
+
+
+def _alerts(region, risks, polygons, seed, routes) -> list[Alert]:
     """One message per (hazard, level) listing all towns at that level."""
     places = region.places
+    cut_off = {r.town for r in routes if r.shelter is None}
     alerts = []
     for hazard, advice in _ADVICE.items():
         for level in (3, 2, 1):
@@ -199,13 +205,19 @@ def _alerts(region, risks, polygons, seed) -> list[Alert]:
                 circles.append((float(lat), float(lon), 2.0))
             hours = 1 if hazard == "earthquake" else 12
             top = max(r.probabilities[hazard] for r in hit)
+            instruction = advice[3 - level]
+            stuck = [places[r.town].name for r in hit if r.town in cut_off]
+            if level == 3 and hazard in _NO_ROUTE and stuck:
+                # "the marked route" does not exist for these towns
+                instruction = "" if len(stuck) == len(hit) else instruction + " "
+                instruction += f"{', '.join(stuck)}: no safe road is known. {_NO_ROUTE[hazard]}"
             alerts.append(Alert(
                 identifier=f"DEMO-{NOW:%Y%m%dT%H%M}-{seed}-{hazard}-{level}", hazard=hazard,
                 level=level, sent=NOW.to_pydatetime(),
                 expires=NOW.to_pydatetime() + timedelta(hours=hours),
                 headline=f"EXERCISE: {hazard} {LEVELS[level].lower()} for {names}",
                 description=" ".join(f"{places[r.town].name}: {r.notes[hazard]}" for r in hit),
-                instruction=advice[3 - level],
+                instruction=instruction,
                 area=Area(names, circles, polygons.get(hazard, []) if level == 3 else []),
                 parameters={"maxProbability": "unknown" if np.isnan(top) else f"{top:.2f}"},
             ))
@@ -329,7 +341,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     population = {t.id: t.population for t in region.towns}
     resources = plan_resources(risks, population)
     polygons = {"flood": _hull(flood_likely, region), "wildfire": _hull(fire_zone, region)}
-    alerts = _alerts(region, risks, polygons, seed)
+    alerts = _alerts(region, risks, polygons, seed, routes)
     for a in alerts:
         xml = to_xml(a)
         if problems := check(xml):

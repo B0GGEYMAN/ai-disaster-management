@@ -82,6 +82,17 @@ def test_frozen_river_gauge_is_not_believed(drill_with):
     assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
 
 
+def test_a_lost_message_does_not_mix_up_two_picks(tmp_path):
+    """SEIS-1 saw two waves; the first one's pv2 never arrived."""
+    store = scenario.Store(tmp_path / "t.sqlite")
+    values = {"p_pick": 9.0, "p_delay": 0.2, "pv1": 1.0, "pv2": 2.0, "pv3": 3.0}
+    store.insert(scenario.Reading("SEIS-1", k, NOW + t, v * scale)
+                 for t, scale in ((10, 1), (30, 100)) for k, v in values.items()
+                 if (t, k) != (10, "pv2"))
+    (pick,) = scenario._picks_from_store(store)
+    assert pick.time == 30 and pick.pv == (100, 200, 300)
+
+
 def test_no_flood_forecast_without_any_rain_gauge(drill_with):
     """The river may still look calm while the storm that no gauge reports is on its way."""
     state = drill_with(
