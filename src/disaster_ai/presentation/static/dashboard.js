@@ -292,7 +292,7 @@ function drawHydro(state, readings) {
   const chart = $("hydro"), W = 760, H = 270, m = { l: 34, r: 92, t: 12, b: 28 };
   const now = Date.parse(state.now) / 1000, f = state.flood;
   const past = readings.readings.map((r) => [r.time, r.value]).filter((p) => p[0] >= now - 48 * 3600);
-  const known = f.stage_now_m !== null; // null: the gauge has been silent, so there is no forecast
+  const known = f.forecasts.length > 0; // empty when the river or rain gauges are silent
   const mid = known ? [[now, f.stage_now_m], ...f.forecasts.map((q) => [now + q.lead_h * 3600, q.mid])] : [];
   const end = now + 12 * 3600, outcome = f.outcome.filter((p) => p[0] <= end);
   const top = Math.ceil(Math.max(f.bankfull_m, ...past.map((p) => p[1]), ...outcome.map((p) => p[1]), ...f.forecasts.map((q) => q.p90)) + 0.3);
@@ -310,7 +310,7 @@ function drawHydro(state, readings) {
   svg("path", { d: `M${x(now)} ${m.t}V${H - m.b}`, stroke: "#c2c2c2" }, chart);
   const band = [...mid.map((p, i) => [p[0], i ? f.forecasts[i - 1].p90 : p[1]]), ...mid.map((p, i) => [p[0], i ? f.forecasts[i - 1].p10 : p[1]]).reverse()];
   if (known) svg("path", { d: path(band) + "Z", fill: "var(--flood)", "fill-opacity": 0.15 }, chart);
-  else svg("text", { x: x(now) - 8, y: m.t + 14, "text-anchor": "end", "font-size": 13, "font-weight": 600 }, chart, "No usable river level for 6 h or more: flood risk unknown");
+  else svg("text", { x: x(now) - 8, y: m.t + 14, "text-anchor": "end", "font-size": 13, "font-weight": 600 }, chart, "No forecast without river and rain readings: flood risk unknown");
   svg("path", { d: `M${m.l} ${y(f.bankfull_m)}H${W - m.r}`, stroke: "#5c5c5c", "stroke-width": 1.5, "stroke-dasharray": "6 4" }, chart);
   svg("text", { x: W - m.r + 6, y: y(f.bankfull_m) + 4, "font-size": 12 }, chart, `Bankfull ${f.bankfull_m} m`);
   svg("path", { d: path(outcome), stroke: "#8a8a8a", "stroke-width": 2, fill: "none", "stroke-dasharray": "2 4" }, chart);
@@ -395,6 +395,7 @@ function panels(state, alerts, region) {
 
   const q = state.earthquake, w = state.wildfire, v = state.verification, counts = state.ingestion.counts;
   const worst = w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a));
+  const silent = Object.entries(state.sensors_without_data);
   const rejected = Object.entries(counts).filter(([k]) => k !== "accepted");
   const facts = [
     ["Earthquake already under way", q ? `M${q.magnitude.toFixed(1)}` : "None",
@@ -403,6 +404,8 @@ function panels(state, alerts, region) {
     ["Mean modelled burn", `${w.mean_burned_km2} km²`, `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.`],
     ["Sensor messages stored", state.ingestion.stored.toLocaleString("en"),
       `Rejected ${rejected.reduce((s, [, n]) => s + n, 0)}: ${rejected.map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`).join(", ")}.`],
+    ["Sensors without usable data", silent.length ? String(silent.length) : "None",
+      silent.length ? `${silent.map(([id, why]) => `${id} ${why}`).join(", ")}. Values that depend on them are estimated or unknown.` : "All river, rain and weather stations have reported recently."],
     ["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
       `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`],
   ];

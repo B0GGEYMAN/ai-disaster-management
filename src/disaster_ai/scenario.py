@@ -45,6 +45,9 @@ FIRE_HOURS = 12
 PASS_HOURS = 12  # satellite pass after NOW, for verification
 WIND_TO_DEG = 330.0
 WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
+# Age in hours at which a sensor counts as silent. Seismometers only speak when they pick a wave.
+MAX_AGE_H = {"river": 6, "rain": 6, "weather": 24}
+FROZEN_READINGS = 12  # a live river gauge jitters, so this many equal values mean a stuck one
 LAYERS = ("river", "roads", "flood_forecast", "flood_observed", "fire_spread", "burned_observed",
           "epicentre", "catalogue")
 
@@ -98,21 +101,45 @@ def _corrupt(readings: list[Reading], seed: int) -> list[str]:
 
 # --- layer 4: rebuild model inputs from the store -------------------------------------------
 
-def _hydro_from_store(store: Store) -> pd.DataFrame:
+def _unusable_sensors(store: Store) -> dict[str, str]:
+    """Sensors with no trustworthy recent reading: id -> 'silent' or 'frozen'."""
+    out = {}
+    for s in demo_region().stations.values():
+        if s.kind not in MAX_AGE_H:
+            continue
+        oldest = NOW.timestamp() - MAX_AGE_H[s.kind] * 3600
+        recent = [store.latest(s.id, v, FROZEN_READINGS) for v in s.variables]
+        if any(not rows or rows[-1]["time"] < oldest for rows in recent):
+            out[s.id] = "silent"
+        elif s.kind == "river" and len(recent[0]) == FROZEN_READINGS \
+                and len({r["value"] for r in recent[0]}) == 1:
+            out[s.id] = "frozen"
+    return out
+
+
+def _hydro_from_store(store: Store, unusable: dict[str, str]) -> pd.DataFrame:
+    """Hourly table up to NOW; a reading counts for the nearest full hour."""
     cols = {"stage_m": store.series("RIVER-1", "stage_m")}
     cols |= {f"rain_{k}_mm": store.series(f"RAIN-{k.upper()}", "rain_mm") for k in "abc"}
     index = pd.date_range(NOW - pd.Timedelta(hours=HYDRO_HOURS - 1), NOW, freq="h", name="time")
-    return pd.DataFrame(cols).reindex(index)
+    hydro = pd.DataFrame({c: s.groupby(s.index.round("h")).last() for c, s in cols.items()})
+    hydro = hydro.reindex(index)
+    if unusable.get("RIVER-1") == "frozen":
+        hydro.iloc[-FROZEN_READINGS:, hydro.columns.get_loc("stage_m")] = np.nan
+    return hydro
 
 
 def _fire_from_store(store: Store) -> pd.DataFrame:
+    """One row per zone and day up to today, also for days on which a station was silent."""
     attrs = zone_attributes(demo_region())
+    days = pd.date_range(end=NOW.normalize(), periods=FIRE_DAYS + 1, freq="D", name="date")
     parts = []
     for zone, a in attrs.iterrows():
         cols = {c: store.series(f"WX-{zone}", "rain_day_mm" if c == "rain_mm" else c)
                 for c in WEATHER}
-        part = pd.DataFrame(cols)
-        part["date"], part["zone"] = part.index.normalize(), zone
+        daily = {c: s.groupby(s.index.normalize()).last() for c, s in cols.items()}
+        part = pd.DataFrame(daily).reindex(days).reset_index()
+        part["zone"] = zone
         part["wildland"], part["dist_town_km"] = a["wildland"], a["dist_town_km"]
         parts.append(part)
     return fire_features(pd.concat(parts, ignore_index=True))
@@ -210,14 +237,17 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     service.flush()
 
     # 4 processing
-    hydro, fire = _hydro_from_store(store), _fire_from_store(store)
+    unusable = _unusable_sensors(store)
+    hydro, fire = _hydro_from_store(store, unusable), _fire_from_store(store)
     today = fire[fire["date"] == NOW.normalize()].set_index("zone")
 
     # 5 intelligence: flood
     stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1])
-    river_known = np.isfinite(stage_now)
+    # A forecast needs the river level and at least one of the rain gauges.
+    rain_gauges = {s.id for s in region.stations.values() if s.kind == "rain"}
+    flood_known = np.isfinite(stage_now) and not rain_gauges <= unusable.keys()
     forecasts = []
-    for lead in models["flood"].leads if river_known else ():
+    for lead in models["flood"].leads if flood_known else ():
         mid = float(models["flood"].predict(hydro, lead)[-1])
         low, high = (float(v[-1]) for v in models["flood"].predict_interval(hydro, lead))
         actual = float(hydro_true["stage_true"].loc[NOW + pd.Timedelta(hours=lead)])
@@ -268,7 +298,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         probs = {"flood": flood_p, "wildfire": fire_p, "earthquake": 0.0}
         notes = {
             "flood": f"{flood_p:.0%} chance of water in low parts of town within 12 h."
-            if river_known else "No usable river level for 6 h or more: flood risk unknown.",
+            if flood_known else "No usable river or rain readings: flood risk unknown.",
             "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h.",
             "earthquake": "No event detected.",
         }
@@ -285,8 +315,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         risks.append(TownRisk(t.id, probs, notes))
 
     fire_zone = burn_p >= 0.1
-    # Without a river level no bridge can be called safe.
-    depth = max(high_stage - BANKFULL_M, 0.0) if river_known else np.inf
+    # Without a forecast no bridge can be called safe.
+    depth = max(high_stage - BANKFULL_M, 0.0) if flood_known else np.inf
     leave = [(places[r.town], r.score) for r in risks
              if max(r.hazard_levels["flood"], r.hazard_levels["wildfire"]) >= 2]
     routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth)
@@ -319,7 +349,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "flood_forecast": [
             geojson.mask(flood_possible, {"kind": "possible", "stage_m": round(high_stage, 2)}),
             geojson.mask(flood_likely, {"kind": "likely", "stage_m": round(likely_stage, 2)})]
-        if river_known else [],
+        if flood_known else [],
         "flood_observed": [geojson.mask(wet_seen, {"method": "NDWI, Otsu threshold"})],
         "fire_spread": [geojson.mask(burn_p >= p, {"min_probability": p}) for p in (0.1, 0.5)],
         "burned_observed": [geojson.mask(burn_seen, {"method": "dNBR >= 0.27"})],
@@ -342,7 +372,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         "quick_models": bool(models["meta"]["quick"]),
         "ingestion": {"messages": len(messages), "counts": service.counts,
                       "stored": store.count()},
-        "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now if river_known else None,
+        "sensors_without_data": unusable,
+        "flood": {"bankfull_m": BANKFULL_M, "stage_now_m": stage_now if np.isfinite(stage_now) else None,
                   "forecasts": forecasts,
                   "outcome": [[t.timestamp(), round(float(v), 2)] for t, v in
                               hydro_true["stage_true"].loc[NOW:].items()]},
@@ -381,12 +412,17 @@ def format_state(state: dict) -> str:
     """Short text summary for the terminal."""
     names = {t["town"]: t["name"] for t in state["towns"]}
     ing = state["ingestion"]
+    river = state["flood"]["stage_now_m"]
     lines = [f"EXERCISE at {state['now']} (simulated data, seed {state['seed']})",
              f"ingestion: {ing['messages']} messages, {ing['stored']} stored, "
              f"rejected {({k: v for k, v in ing['counts'].items() if k != 'accepted'})}",
-             f"river now {state['flood']['stage_now_m']:.2f} m, "
-             f"bankfull {state['flood']['bankfull_m']:.1f} m" if state["flood"]["forecasts"] else
-             "river: no usable level for 6 h or more, flood risk unknown"]
+             f"river now {'unknown' if river is None else f'{river:.2f} m'}, "
+             f"bankfull {state['flood']['bankfull_m']:.1f} m"]
+    if state["sensors_without_data"]:
+        lines.append("no usable data from: " + ", ".join(
+            f"{s} {why}" for s, why in state["sensors_without_data"].items()))
+    if not state["flood"]["forecasts"]:
+        lines.append("  no forecast: flood risk unknown")
     for f in state["flood"]["forecasts"]:
         lines.append(f"  +{f['lead_h']:>2} h: {f['mid']:.2f} m (80% {f['p10']:.2f}-{f['p90']:.2f}), "
                      f"simulated outcome {f['simulated_outcome']:.2f} m")

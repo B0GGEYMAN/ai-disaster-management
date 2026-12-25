@@ -2,7 +2,6 @@
 
 import json
 
-import numpy as np
 import pytest
 
 from disaster_ai import scenario
@@ -57,3 +56,44 @@ def test_no_bridge_is_trusted_without_a_river_level(drill_with):
     for route in state["routes"]:
         assert not bridges & {frozenset(leg) for leg in zip(route["path"], route["path"][1:])}
     assert state["roads_closed"] >= len(bridges)
+
+
+def test_drill_survives_a_silent_weather_station(drill_with, drill):
+    state = drill_with(lambda r: None if r.sensor == "WX-Z02" and r.time > NOW - 24 * HOUR else r)
+    assert state["sensors_without_data"] == {"WX-Z02": "silent"}
+    assert "WX-Z02 silent" in scenario.format_state(state)
+    assert drill[1]["sensors_without_data"] == {}
+    zones = {z["zone"]: z for z in state["wildfire"]["zones"]}
+    assert len(zones) == 16 and zones["Z02"]["fwi"] > 0
+    assert state["flood"] == drill[1]["flood"]  # the other hazards do not notice
+
+
+def test_drill_survives_one_silent_instrument(drill_with):
+    state = drill_with(lambda r: None if (r.sensor, r.variable) == ("WX-Z30", "temp_c")
+                       and r.time > NOW - 24 * HOUR else r)
+    assert state["sensors_without_data"] == {"WX-Z30": "silent"}
+
+
+def test_frozen_river_gauge_is_not_believed(drill_with):
+    state = drill_with(lambda r: scenario.Reading(r.sensor, r.variable, r.time, 1.234)
+                       if r.sensor == "RIVER-1" and r.time > NOW - 12 * HOUR else r)
+    assert state["sensors_without_data"] == {"RIVER-1": "frozen"}
+    assert state["flood"]["stage_now_m"] is None
+    assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
+
+
+def test_no_flood_forecast_without_any_rain_gauge(drill_with):
+    """The river may still look calm while the storm that no gauge reports is on its way."""
+    state = drill_with(
+        lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - 24 * HOUR else r)
+    assert state["flood"]["stage_now_m"] > 0 and state["flood"]["forecasts"] == []
+    assert all(t["probabilities"]["flood"] is None for t in state["towns"])
+    assert "flood risk unknown" in scenario.format_state(state)
+
+
+def test_late_timestamps_are_still_used(drill_with, drill):
+    """Real clocks are seconds off the hour, and instruments of one station differ."""
+    lag = {"stage_m": 3, "rain_mm": 7, "temp_c": 1, "rh_pct": 2, "wind_kmh": 3, "rain_day_mm": 4}
+    state = drill_with(
+        lambda r: scenario.Reading(r.sensor, r.variable, r.time + lag.get(r.variable, 0), r.value))
+    assert state["flood"] == drill[1]["flood"] and state["wildfire"] == drill[1]["wildfire"]
