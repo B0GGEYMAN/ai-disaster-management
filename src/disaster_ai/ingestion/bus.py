@@ -51,12 +51,17 @@ class MqttBus:
             import paho.mqtt.client as mqtt
 
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
-            client.on_message = self._on_message
+            client.on_message, client.on_connect = self._on_message, self._on_connect
             client.connect(host, port)
             client.loop_start()
         else:
-            client.on_message = self._on_message
+            client.on_message, client.on_connect = self._on_message, self._on_connect
         self.client = client
+
+    def _on_connect(self, client, _userdata, _flags, _reason, _properties) -> None:
+        """Subscribe again: the broker forgets a clean session when the connection drops."""
+        for pattern, _ in self._handlers:
+            client.subscribe(pattern, qos=1)
 
     def _on_message(self, _client, _userdata, message) -> None:
         payload = message.payload.decode("utf-8", errors="replace")

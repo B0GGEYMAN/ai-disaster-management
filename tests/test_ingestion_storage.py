@@ -83,6 +83,16 @@ def test_mqtt_adapter_with_a_stand_in_client():
     assert got == [("sensors/a/stage_m", "hi")]
 
 
+def test_mqtt_adapter_subscribes_again_after_a_reconnect():
+    """A broker forgets the subscriptions of a clean session when the connection drops."""
+    calls = []
+    client = SimpleNamespace(subscribe=lambda p, qos: calls.append(p))
+    bus = MqttBus(client=client)
+    bus.subscribe("sensors/#", lambda t, p: None)
+    client.on_connect(client, None, {}, 0, None)  # paho-mqtt 2 callback signature
+    assert calls == ["sensors/#", "sensors/#"]
+
+
 def test_hydro_csv_becomes_a_regular_hourly_series(tmp_path):
     path = tmp_path / "h.csv"
     path.write_text("time,stage_m,rain_a_mm\n2026-01-01T02:00Z,2.0,1\n2026-01-01T00:00Z,1.0,\n")
