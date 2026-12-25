@@ -82,6 +82,15 @@ def test_drill_survives_a_silent_weather_station(drill_with, drill):
     assert state["flood"] == drill[1]["flood"]  # the other hazards do not notice
 
 
+def test_weather_stations_may_start_a_day_late(drill_with, drill):
+    first = min(r.time for r in scenario._readings(*scenario._sense(7)[:2], [])
+                if r.sensor.startswith("WX"))
+    state = drill_with(
+        lambda r: None if r.sensor.startswith("WX") and r.time == first else r)
+    assert state["sensors_without_data"] == {}
+    assert state["wildfire"]["wind_kmh"] == drill[1]["wildfire"]["wind_kmh"]
+
+
 def test_drill_survives_one_silent_instrument(drill_with):
     state = drill_with(lambda r: None if (r.sensor, r.variable) == ("WX-Z30", "temp_c")
                        and r.time > NOW - 24 * HOUR else r)

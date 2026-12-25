@@ -66,6 +66,19 @@ def test_silent_station_takes_the_same_day_mean_of_the_others():
     assert out.notna().all().all()
 
 
+def test_fire_codes_start_when_all_four_values_have_been_reported():
+    """Nothing can be filled in before that, and an unknown start would spoil every later day."""
+    frame = simulate_fire_weather(30, 3)
+    days = frame["date"].unique()
+    frame.loc[frame["date"] == days[0], ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]] = np.nan
+    frame.loc[frame["date"] == days[1], "wind_kmh"] = np.nan
+    out = fire_features(frame)
+    assert out["date"].min() == days[2] and len(out) == 28 * 16
+    assert out.notna().all().all()
+    frame["wind_kmh"] = np.nan
+    assert len(fire_features(frame)) == 0
+
+
 def test_ignition_model_accepts_empty_weather_cells():
     frame = simulate_fire_weather(400, 3)
     for i, col in enumerate(("temp_c", "rh_pct", "wind_kmh", "rain_mm")):

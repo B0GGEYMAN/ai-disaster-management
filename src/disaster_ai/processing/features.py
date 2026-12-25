@@ -46,10 +46,13 @@ def fire_features(frame: pd.DataFrame) -> pd.DataFrame:
 
     The weather is a same-day noon reading and the label is an ignition later that day.
     A missing reading takes that day's mean of the other zones, because yesterday's rain says
-    little about today's. If no zone reported, the day before is repeated.
+    little about today's. If no zone reported, the day before is repeated. Days before the first
+    one with all four values are left out, because there is nothing to fill them with.
     """
-    frame = frame.sort_values(["date", "zone"]).reset_index(drop=True)
     weather = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
+    reported = frame.groupby("date")[weather].count().gt(0).all(axis=1)
+    frame = frame[frame["date"] >= reported.index[reported].min()]
+    frame = frame.sort_values(["date", "zone"]).reset_index(drop=True)
     wide = {}
     for v in weather:
         table = frame.pivot(index="date", columns="zone", values=v)
