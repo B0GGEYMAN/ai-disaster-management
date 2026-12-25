@@ -78,13 +78,13 @@ disturbances.
 | Measure | Seed 42 | Seed 7 |
 |---|---|---|
 | Events that triggered an alert | 84.5% | 79.5% |
-| Largest missed magnitude | 3.66 | 3.80 |
+| Largest missed magnitude | 3.66 | 3.79 |
 | Mean absolute P-pick error | 0.067 s | 0.066 s |
 | P arrivals not picked | 34.8% | 40.7% |
 | Triggers that were not a P wave | 32.6% | 38.1% |
 | Epicentre error, median / 90th percentile | 1.8 / 21.1 km | 1.4 / 17.8 km |
 | Magnitude mean absolute error (bias) | 0.33 (+0.18) | 0.29 (+0.13) |
-| Same, always guessing the training mean | 0.64 | 0.56 |
+| Same, always guessing the training mean | 0.64 | 0.55 |
 | Median time from origin to alert | 7.2 s | 7.1 s |
 | Median S-wave lead at the towns, M 5 and above | 8.0 s | 7.9 s |
 | Town and event pairs with no lead at all, M 5 and above | 4.0% | 3.3% |
