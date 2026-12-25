@@ -124,7 +124,10 @@ coincidence is deliberate, to exercise the decision layer.
   5.65 m and 7.21 m: the 12 h forecast was 1.7 m too low, inside its 80% range of 3.47 to 7.36 m.
 - The likely flood extent overlapped the later satellite map with IoU 0.49, the possible extent with 0.87.
 - Earthquake estimated at M 5.8, 0.5 km from the true epicentre, 5.8 s after origin.
-- Five CAP messages. Three of the four towns told to evacuate get a road route. Alder Ford gets none,
-  because every road out crosses the possible flood extent, and is reported as needing another plan.
+- Five CAP messages. Two of the four towns told to evacuate get a road route. Alder Ford gets none, because
+  every road out crosses the possible flood extent. Eastfell gets none, because every road out crosses land
+  with a fire probability of 10% or more within 12 h. Both are reported as needing another plan, and the
+  flood warning tells Alder Ford so. An earlier version sent Eastfell through such a cell, because it
+  checked roads only every 200 m.
 
 The spread model has no reference to compare with, so no skill is claimed for it.

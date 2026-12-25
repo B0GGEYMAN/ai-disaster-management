@@ -78,7 +78,12 @@ flowchart TB
   model can be replaced without touching alerts or routing.
 - **Roads are judged against the pessimistic extent** (90th percentile flood, 10% fire
   probability). A town may still use roads within 1.2 km of itself, because it leaves before the
-  hazard arrives. These legs are marked "before impact only".
+  hazard arrives. These legs are marked "before impact only". Fire and water that are already there
+  close a road everywhere. A bridge deck spans the river only; the road that leads to it must be dry.
+- **No data is not "Normal".** If the river gauge is silent for more than 6 h or shows the same value 12
+  times, or if all rain gauges are silent, the flood risk is unknown: every town goes to Advisory at least, no
+  bridge counts as open, and the state holds `null`. A weather station that is silent takes the mean of the
+  others for that day. The state, the terminal and the dashboard name the sensors without usable data.
 - **Every CAP message has status `Exercise`.** There is no code path that sends one as `Actual`.
 
 ## REST API
@@ -98,7 +103,9 @@ All endpoints are read-only `GET`. Errors are JSON with a 4xx code.
 ## Using recorded data
 
 `ingestion/csv_loader.py` checks each file against a schema and rejects missing columns, bad types and
-implausible values. Times are read as UTC. Extra columns are ignored.
+implausible values. Times are read as UTC unless they carry an offset. Extra columns are ignored. Empty
+weather cells are filled as described above. Flood and fire records must be long enough for the time split:
+about 73 and 75 days at least, and far more to be of any use.
 
 | File | Columns | Used by |
 |---|---|---|
