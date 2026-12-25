@@ -259,12 +259,14 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     hydro, fire = _hydro_from_store(store), _fire_from_store(store)
     today = fire[fire["date"] == NOW.normalize()].set_index("zone")
 
+    def none_usable(kind: str) -> bool:
+        return all(s.id in unusable for s in region.stations.values() if s.kind == kind)
+
     # 5 intelligence: flood
     stage_known = "RIVER-1" not in unusable
     stage_now = float(hydro["stage_m"].ffill(limit=6).iloc[-1]) if stage_known else np.nan
     # A forecast needs the river level and at least one of the rain gauges.
-    rain_gauges = {s.id for s in region.stations.values() if s.kind == "rain"}
-    flood_known = stage_known and not rain_gauges <= unusable.keys()
+    flood_known = stage_known and not none_usable("rain")
     forecasts = []
     for lead in models["flood"].leads if flood_known else ():
         mid = float(models["flood"].predict(hydro, lead)[-1])
@@ -280,7 +282,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     flood_now = inundation(region.hand, region.river, stage_now, BANKFULL_M)
 
     # 5 intelligence: wildfire
-    ignition_p = models["fire"].predict(today.reset_index())
+    fire_known = not none_usable("weather")
+    ignition_p = models["fire"].predict(today.reset_index()) if fire_known else ()
     hotspots = [FIRE_AT]
     if hotspots_csv:
         table = load_csv(hotspots_csv, "firms_hotspots")
@@ -290,9 +293,10 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     ignition = np.zeros_like(region.river)
     for x, y in hotspots:
         ignition[region.cell(x, y)] = True
-    wind = float(today.loc["Z02", "wind_kmh"])
+    wind = float(today.loc["Z02", "wind_kmh"]) if fire_known else np.nan
+    # Without weather the spread is unknown: 0 hours leave only the cells that burn now.
     burn_p = simulate_spread(region.fuel, region.dem, ignition, wind, WIND_TO_DEG,
-                             FIRE_HOURS, seed=seed).mean(axis=0)
+                             FIRE_HOURS if fire_known else 0, seed=seed).mean(axis=0)
 
     # 5 intelligence: earthquake
     estimate = early_warning(_picks_from_store(store), STATIONS_XY, models["magnitude"])
@@ -300,8 +304,9 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     # 1 and 4 again: a satellite pass after the event, used only to verify the forecast
     later = float(hydro_true["stage_true"].loc[NOW + pd.Timedelta(hours=PASS_HOURS)])
     wet_truth = inundation(region.hand, region.river, later, BANKFULL_M)
-    burn_truth = simulate_spread(region.fuel, region.dem, ignition, wind, WIND_TO_DEG, PASS_HOURS,
-                                 members=1, seed=seed + 9)[0]
+    true_wind = float(fire_true.loc[fire_true["zone"] == "Z02", "wind_kmh"].iloc[-1])
+    burn_truth = simulate_spread(region.fuel, region.dem, ignition, true_wind, WIND_TO_DEG,
+                                 PASS_HOURS, members=1, seed=seed + 9)[0]
     pre = simulate_tile(region, seed=seed + 1)
     post = simulate_tile(region, wet_truth, burn_truth, seed=seed + 2)
     wet_seen = flood_extent(post, region.river, None)
@@ -320,11 +325,14 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         if not flood_known and level_from_probability(flood_p) == 0:
             flood_p = np.nan  # dry now, but nobody can say for how long
         fire_p = float(burn_p[near].max())
+        if not fire_known and level_from_probability(fire_p) == 0:
+            fire_p = np.nan  # not burning now, but nobody can say for how long
         probs = {"flood": flood_p, "wildfire": fire_p, "earthquake": 0.0}
         notes = {
             "flood": f"{flood_p:.0%} chance of water in low parts of town within 12 h."
             if np.isfinite(flood_p) else "No usable river or rain readings: flood risk unknown.",
-            "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h.",
+            "wildfire": f"{fire_p:.0%} chance of fire at the edge of town within {FIRE_HOURS} h."
+            if np.isfinite(fire_p) else "No usable weather readings: wildfire risk unknown.",
             "earthquake": "No event detected.",
         }
         if estimate:
@@ -406,8 +414,10 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
                   "outcome": [[t.timestamp(), round(float(v), 2)] for t, v in
                               hydro_true["stage_true"].loc[NOW:].items()]},
         "wildfire": {
-            "hours": FIRE_HOURS, "wind_kmh": wind, "wind_to_deg": WIND_TO_DEG,
-            "mean_burned_km2": round(float(burn_p.sum()) * region.grid.cell_km**2, 1),
+            "hours": FIRE_HOURS, "wind_kmh": wind if fire_known else None,
+            "wind_to_deg": WIND_TO_DEG,
+            "mean_burned_km2": round(float(burn_p.sum()) * region.grid.cell_km**2, 1)
+            if fire_known else None,
             "zones": [{"zone": z, "fwi": round(float(r.fwi), 1), "class": danger_class(r.fwi),
                        "ignition_probability": round(float(p), 3)}
                       for (z, r), p in zip(today.iterrows(), ignition_p)]},
@@ -456,9 +466,12 @@ def format_state(state: dict) -> str:
         lines.append(f"  +{f['lead_h']:>2} h: {f['mid']:.2f} m (80% {f['p10']:.2f}-{f['p90']:.2f}), "
                      f"simulated outcome {f['simulated_outcome']:.2f} m")
     w = state["wildfire"]
-    worst = max(w["zones"], key=lambda z: z["fwi"])
-    lines.append(f"wildfire: highest FWI {worst['fwi']} ({worst['class']}) in {worst['zone']}; "
-                 f"mean modelled burn {w['mean_burned_km2']} km2 in {w['hours']} h")
+    if w["zones"]:
+        worst = max(w["zones"], key=lambda z: z["fwi"])
+        lines.append(f"wildfire: highest FWI {worst['fwi']} ({worst['class']}) in {worst['zone']}; "
+                     f"mean modelled burn {w['mean_burned_km2']} km2 in {w['hours']} h")
+    else:
+        lines.append("wildfire: no usable weather readings, risk unknown")
     q = state["earthquake"]
     lines.append("earthquake: no event" if q is None else
                  f"earthquake: M{q['magnitude']:.1f} estimated (true {q['true_magnitude']}), "

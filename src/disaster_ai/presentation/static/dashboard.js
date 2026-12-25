@@ -396,14 +396,16 @@ function panels(state, alerts, region) {
       pct(t.probabilities.wildfire), pct(t.probabilities.earthquake), t.score.toFixed(2)]), [2, 3, 4, 5]);
 
   const q = state.earthquake, w = state.wildfire, v = state.verification, counts = state.ingestion.counts;
-  const worst = w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a));
+  const worst = w.zones.length ? w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a)) : null; // no zones without weather
   const silent = Object.entries(state.sensors_without_data);
   const rejected = Object.entries(counts).filter(([k]) => k !== "accepted");
   const facts = [
     ["Earthquake already under way", q ? `M${q.magnitude.toFixed(1)}` : "None",
       q ? `Alert ${q.alert_delay_s} s after origin. The simulated truth is M${q.true_magnitude}, ${q.epicentre_error_km} km away. This is warning, not prediction.` : "No associated picks."],
-    ["Highest fire weather index", `${worst.fwi}, ${worst.class}`, `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.`],
-    ["Mean modelled burn", `${w.mean_burned_km2} km²`, `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.`],
+    ["Highest fire weather index", worst ? `${worst.fwi}, ${worst.class}` : "No data",
+      worst ? `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.` : "No usable weather readings: wildfire risk unknown."],
+    ["Mean modelled burn", worst ? `${w.mean_burned_km2} km²` : "No data",
+      worst ? `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.` : "The map shows only what burns now."],
     ["Sensor messages stored", state.ingestion.stored.toLocaleString("en"),
       `Rejected ${rejected.reduce((s, [, n]) => s + n, 0)}: ${rejected.map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`).join(", ")}.`],
   ];

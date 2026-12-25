@@ -16,12 +16,12 @@ def drill_with(models, tmp_path, monkeypatch):
     """Run the drill after passing every reading through ``change`` (None drops it)."""
     corrupt = scenario._corrupt
 
-    def run(change):
+    def run(change, **options):
         def changed(readings, seed):
             return corrupt([r for r in map(change, readings) if r is not None], seed)
 
         monkeypatch.setattr(scenario, "_corrupt", changed)
-        return scenario.run_scenario(models, tmp_path, seed=7)
+        return scenario.run_scenario(models, tmp_path, seed=7, **options)
 
     return run
 
@@ -89,6 +89,35 @@ def test_weather_stations_may_start_a_day_late(drill_with, drill):
         lambda r: None if r.sensor.startswith("WX") and r.time == first else r)
     assert state["sensors_without_data"] == {}
     assert state["wildfire"]["wind_kmh"] == drill[1]["wildfire"]["wind_kmh"]
+
+
+@pytest.mark.parametrize("days", [1, 30, 1000])  # the last one is all of the record
+def test_wildfire_risk_is_unknown_without_any_weather_station(drill_with, tmp_path, days):
+    state = drill_with(
+        lambda r: None if r.sensor.startswith("WX") and r.time > NOW - days * 24 * HOUR else r)
+    for town in state["towns"]:
+        assert town["probabilities"]["wildfire"] is None
+        assert town["hazard_levels"]["wildfire"] == 1 and town["level"] >= 1
+        assert "unknown" in town["notes"]["wildfire"]
+    fire = state["wildfire"]
+    assert fire["zones"] == [] and fire["wind_kmh"] is None and fire["mean_burned_km2"] is None
+    assert _strict_json(tmp_path / "state.json") == state
+    (alert,) = (tmp_path / "cap").glob("*wildfire-*.xml")
+    xml = alert.read_text("utf-8")
+    assert alert.name.endswith("wildfire-1.xml") and check(xml) == []
+    assert "wildfire risk unknown" in xml and "<value>unknown</value>" in xml
+    assert "wildfire: no usable weather readings, risk unknown" in scenario.format_state(state)
+
+
+def test_fire_already_in_town_is_known_without_weather(drill_with, tmp_path):
+    town = scenario.demo_region().places["T8"]
+    lon, lat = scenario.to_lonlat(town.x, town.y)
+    hotspots = tmp_path / "hotspots.csv"
+    hotspots.write_text("latitude,longitude,acq_date,acq_time,frp\n"
+                        f"{lat},{lon},2026-08-20,1300,50\n")
+    state = drill_with(lambda r: None if r.sensor.startswith("WX") else r, hotspots_csv=hotspots)
+    levels = {t["town"]: t["hazard_levels"]["wildfire"] for t in state["towns"]}
+    assert levels.pop("T8") == 3 and set(levels.values()) == {1}
 
 
 def test_drill_survives_one_silent_instrument(drill_with):
