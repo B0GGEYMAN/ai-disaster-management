@@ -426,6 +426,7 @@ def test_no_estimate_is_mentioned_when_every_gauge_reports(drill):
 def test_one_silent_rain_gauge_or_one_late_hour_still_gives_a_forecast(drill_with):
     state = drill_with(lambda r: None if r.sensor == "RAIN-A" and r.time > NOW - 4 * HOUR else r)
     assert state["sensors_without_data"] == {"RAIN-A": "silent"}
+    assert state["flood"]["rain_note"] == "Rain estimated from 2 of 3 gauges."  # after 4 h already
     assert len(state["flood"]["forecasts"]) == 3
     state = drill_with(lambda r: None if r.sensor.startswith("RAIN") and r.time > NOW - HOUR else r)
     assert state["sensors_without_data"] == {} and len(state["flood"]["forecasts"]) == 3
