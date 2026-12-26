@@ -460,7 +460,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
             geojson.mask(flood_likely, {"kind": "likely", "stage_m": round(likely_stage, 2)})]
         if stage_known else [],
         "flood_observed": [geojson.mask(wet_seen, {"method": "NDWI, Otsu threshold"})],
-        "fire_spread": [geojson.mask(burn_p >= p, {"min_probability": p}) for p in (0.1, 0.5)],
+        "fire_spread": [geojson.mask(burn_p >= p, {
+            "min_probability": p, **({"note": wind_note} if wind_note else {})}) for p in (0.1, 0.5)],
         "burned_observed": [geojson.mask(burn_seen, {"method": "dNBR >= 0.27"})],
         "epicentre": [geojson.point(estimate.x, estimate.y, {
             "magnitude": round(estimate.magnitude, 1), "depth_km": estimate.depth})]

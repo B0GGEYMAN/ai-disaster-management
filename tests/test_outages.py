@@ -124,6 +124,8 @@ def test_a_fire_is_not_taken_less_seriously_without_weather(drill_with, tmp_path
     assert "Cautious assumption: 40 km/h wind" in note
     assert "Cautious assumption" in scenario.format_state(after)
     assert "Cautious assumption" not in json.dumps(before)
+    layer = _strict_json(tmp_path / "layers/fire_spread.geojson")["features"]  # of the last run
+    assert all("Cautious assumption" in f["properties"]["note"] for f in layer)
 
 
 def test_a_town_keeps_its_road_without_weather_but_is_told_about_the_fire(drill_with, tmp_path):
@@ -133,6 +135,15 @@ def test_a_town_keeps_its_road_without_weather_but_is_told_about_the_fire(drill_
     assert before["shelter"] and before["warning"] is None
     assert after["path"] == before["path"] and "may reach this road" in after["warning"]
     assert "may reach this road" in scenario.format_state(states[1])
+
+
+@pytest.mark.parametrize("east, north", [(-1, 1.7), (1.7, 1), (0, 2)])
+def test_the_assumed_wind_blows_in_every_direction(drill_with, tmp_path, east, north):
+    """These fires lie behind or beside the town, seen in the direction of the drill's own wind."""
+    fire = _fire_in("T6", tmp_path, east, north)
+    before, after = (next(t for t in drill_with(change, hotspots_csv=fire)["towns"] if t["town"] == "T6")
+                     for change in (lambda r: r, _no_weather))
+    assert before["hazard_levels"]["wildfire"] < 2 <= after["hazard_levels"]["wildfire"]
 
 
 @pytest.mark.parametrize("days", [1, 30, 1000])  # the last one is all of the record
