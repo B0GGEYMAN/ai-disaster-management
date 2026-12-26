@@ -125,10 +125,12 @@ flowchart TB
     engines all use it, and the town notes say so. In the default drill Eastfell, 3 km from the fire,
     stays at Watch with 14 fire engines. It used to drop to Advisory with none.
   - Those 40 km/h are a judgement, not a calculated value. The highest noon wind in the simulated record of
-    the default drill is 43 km/h. For 64 fires 2 or 4 km from a town, no town got a lower level than with
-    real wind of 10, 32 or 40 km/h. With 43 km/h, 3 of 512 town levels were one step lower. The price is
-    that it also warns of towns that the real wind would spare. The wind direction is a constant of the
-    drill even when the stations work, because none of them measures it.
+    the default drill is 43 km/h. The wind direction is a constant of the drill even when the stations
+    work, because none of them measures it. One of the eight directions is that constant, so for 64 fires
+    2 or 4 km from a town no town got a lower level than with real wind of 10, 32 or 40 km/h. This is not
+    guaranteed for other wind: with 43 km/h, 3 of 512 town levels were one step lower, and with 40 km/h
+    from half way between two of the eight directions, 7 of 1,024. The price of the assumption is that it
+    also warns of towns that the real wind would spare.
   - Eight winds that cannot blow together also close roads together. In 12 of 67 cases a town that had a
     road with real wind lost it. So a town without a road is planned again with only the present fire
     closing roads. Its route then says that the fire may reach this road, because the wind is unknown, in
