@@ -53,6 +53,7 @@ WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
 # every gauge both are empty, and the model takes a storm for dry weather.
 MAX_AGE_H = {"river": 6, "rain": 2, "weather": 24}
 FROZEN_READINGS = 12  # a live river gauge jitters, so this many equal values mean a stuck one
+TOO_LOW_M = 0.3  # a river gauge this far below all of its record up to a week ago has drifted
 LAYERS = ("river", "roads", "flood_forecast", "flood_observed", "fire_spread", "burned_observed",
           "epicentre", "catalogue")
 
@@ -96,7 +97,8 @@ def _corrupt(readings: list[Reading], seed: int) -> list[str]:
     """Turn readings into messages, adding faults the ingestion layer must catch."""
     rng = np.random.default_rng([seed, 7])
     messages = [r.to_json() for r in readings]
-    messages += [readings[i].to_json() for i in rng.integers(0, len(readings), 25)]
+    if readings:
+        messages += [readings[i].to_json() for i in rng.integers(0, len(readings), 25)]
     messages += [Reading("RIVER-1", "stage_m", NOW.timestamp() - 1800, 99.0).to_json(),
                  Reading("RIVER-1", "stage_m", NOW.timestamp() + 86400, 2.0).to_json(),
                  Reading("GHOST-9", "stage_m", NOW.timestamp(), 2.0).to_json(), "{not json"]
@@ -107,7 +109,7 @@ def _corrupt(readings: list[Reading], seed: int) -> list[str]:
 # --- layer 4: rebuild model inputs from the store -------------------------------------------
 
 def _unusable_sensors(store: Store) -> dict[str, str]:
-    """Sensors with no trustworthy recent reading: id -> 'silent' or 'frozen'."""
+    """Sensors with no trustworthy recent reading: id -> 'silent', 'frozen' or 'too low'."""
     out = {}
     for s in demo_region().stations.values():
         if s.kind not in MAX_AGE_H:
@@ -119,6 +121,11 @@ def _unusable_sensors(store: Store) -> dict[str, str]:
         elif s.kind == "river" and len(recent[0]) == FROZEN_READINGS \
                 and len({r["value"] for r in recent[0]}) == 1:
             out[s.id] = "frozen"
+        elif s.kind == "river":
+            stage = store.series(s.id, "stage_m")
+            past = stage[stage.index <= NOW - pd.Timedelta(days=7)]
+            if stage.iloc[-1] < past.min() - TOO_LOW_M:  # False without a record that old
+                out[s.id] = "too low"
     return out
 
 

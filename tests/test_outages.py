@@ -182,6 +182,41 @@ def test_frozen_river_gauge_is_not_believed(drill_with):
     assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
 
 
+def test_a_river_gauge_that_drifts_downwards_is_not_believed(drill_with):
+    """Its sensor sinks by 5 cm an hour for three days while the river rises."""
+    def drift(r):
+        hours = (r.time - NOW) / HOUR + 72
+        if r.sensor != "RIVER-1" or hours < 0:
+            return r
+        return scenario.Reading(r.sensor, r.variable, r.time, r.value - 0.05 * hours)
+
+    state = drill_with(drift)
+    assert state["sensors_without_data"] == {"RIVER-1": "too low"}
+    assert state["flood"]["stage_now_m"] is None
+    assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
+
+
+@pytest.mark.parametrize("below, reason", [(0.29, {}), (0.31, {"RIVER-1": "too low"})])
+def test_a_river_only_just_below_its_record_is_still_believed(tmp_path, below, reason):
+    store = scenario.Store(tmp_path / "t.sqlite")
+    readings = [scenario.Reading("RIVER-1", "stage_m", NOW - h * HOUR, 1.0 + h % 3) for h in range(1, 400)]
+    # Lower values of the last week do not count: they may be part of the drift.
+    readings += [scenario.Reading("RIVER-1", "stage_m", NOW - 1800, 0.2),
+                 scenario.Reading("RIVER-1", "stage_m", NOW, 1.0 - below)]
+    store.insert(readings)
+    unusable = scenario._unusable_sensors(store)
+    assert {k: v for k, v in unusable.items() if k == "RIVER-1"} == reason
+
+
+def test_drill_survives_an_empty_store(drill_with, tmp_path):
+    state = drill_with(lambda r: None)
+    assert state["ingestion"]["stored"] == 0 and state["ingestion"]["counts"]["malformed"] == 1
+    assert state["flood"]["forecasts"] == [] and state["earthquake"] is None
+    assert all(t["level"] == 1 or t["name"] == "Eastfell" for t in state["towns"])
+    assert _strict_json(tmp_path / "state.json") == state
+    assert "flood risk unknown" in scenario.format_state(state)
+
+
 def test_water_already_there_is_known_without_a_forecast(drill_with, monkeypatch):
     simulate = scenario.simulate_hydrology
     storm = (scenario.HYDRO_HOURS - 20, 15, 7.5)

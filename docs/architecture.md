@@ -83,9 +83,16 @@ flowchart TB
 - **No data is not "Normal".** A risk that cannot be judged is `null` in the state, "no data" on the
   dashboard and Advisory for every town. The state, the terminal and the dashboard name the sensors
   without usable data.
-  - *Flood* is unknown if the river gauge is silent for more than 6 h or shows the same value 12 times, or
-    if all rain gauges are silent for more than 2 h. No bridge counts as open then. Up to those 2 h, the
-    last reported rain is assumed to go on.
+  - *Flood* is unknown if the river gauge is silent for more than 6 h, shows the same value 12 times or
+    reads too low, or if all rain gauges are silent for more than 2 h. No bridge counts as open then. Up
+    to those 2 h, the last reported rain is assumed to go on.
+  - "Too low" means more than 0.3 m below everything the gauge recorded up to a week ago, which is a sign
+    of drift. On eight simulated rivers of two years each, with a 45-day record as in the drill, this never
+    hit a healthy gauge in 133,231 hours. A real record low would cost an Advisory too many.
+  - One gauge cannot show a slow drift. In the default drill a gauge that sinks by 5 cm an hour for three
+    days is found. At 2 cm an hour it is not, and the flood risk of Alder Ford falls from 76% to 38%. An
+    upward drift is not found either and gives false warnings. Only a second river gauge to compare with
+    would show these.
   - *One or two silent rain gauges* must not look like dry weather. A missing hour takes the mean of the
     gauges that did report for it. If that happened in the last 72 h, which is as far back as the rain
     totals go, every town note says "Rain estimated from 1 of 3 gauges" and no town is below Advisory for
