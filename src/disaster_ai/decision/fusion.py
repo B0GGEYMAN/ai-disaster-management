@@ -23,10 +23,13 @@ class TownRisk:
     town: str
     probabilities: dict[str, float]  # hazard -> probability of damaging impact, NaN if unknown
     notes: dict[str, str] = field(default_factory=dict)
+    # hazard -> lowest level it may get, for a probability that rests on estimated readings
+    at_least: dict[str, int] = field(default_factory=dict)
 
     @property
     def hazard_levels(self) -> dict[str, int]:
-        return {h: level_from_probability(p) for h, p in self.probabilities.items()}
+        return {h: max(level_from_probability(p), self.at_least.get(h, 0))
+                for h, p in self.probabilities.items()}
 
     @property
     def score(self) -> float:

@@ -76,7 +76,11 @@ def test_alert_endpoints(client):
     ("/api/readings?sensor=RIVER-1&variable=stage_m&limit=abc", 400),
     ("/api/fwi?temp=17&rh=42&wind=25", 400), ("/api/fwi?temp=nan&rh=42&wind=25&rain=0&month=4", 400),
     ("/api/fwi?temp=17&rh=142&wind=25&rain=0&month=4", 400), ("/nothing", 404),
-])
+    ("/api/readings?sensor=RIVER-1&variable=stage_m&limit=" + "9" * 400, 400),
+    ("/api/fwi?temp=17&rh=42&wind=25&rain=0&month=" + "9" * 400, 400),
+    ("/api/fwi?temp=17&rh=42&wind=25&rain=0&month=" + "9" * 5000, 400),
+    ("/api/fwi?temp=inf&rh=42&wind=25&rain=0&month=4", 400),
+], ids=lambda value: str(value)[:60])
 def test_bad_requests_get_json_errors(client, url, code):
     response = client.get(url)
     assert response.status_code == code and "error" in response.json

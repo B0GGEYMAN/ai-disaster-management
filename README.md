@@ -35,6 +35,9 @@ python -m pytest
 `simulate`, `train` and `run` take `--seed`, and `--quick` for a small smoke test. Full training took about 45 seconds
 with `OMP_NUM_THREADS=1`, which is worth setting if other jobs keep your cores busy.
 
+Load only models that you trained yourself. `models/models.joblib` is a joblib file, and opening one can run any
+code that is hidden in it. That applies to `evaluate` and `run` with a `--models` folder from someone else.
+
 Optional extras: `.[lstm]` adds a Keras LSTM river model (`evaluate --lstm`), `.[mqtt]` an MQTT adapter for the
 message bus.
 
@@ -78,7 +81,9 @@ Held-out simulated data, seed 42. Full tables, a second seed and the weak spots 
 - FWI day-length tables suit mid northern latitudes and would need changing for India.
 - Hazards are treated as independent. A quake that damages a bridge does not close it here.
 - The routing is greedy, keeps each town together and ignores congestion.
-- The LSTM and the MQTT adapter are optional and have not been used with real data or a real broker.
+- The LSTM and the MQTT adapter are optional and have not been used with real data or a real broker. No
+  command starts the adapter. [How to run it safely](docs/architecture.md#live-sensors-over-mqtt): TLS and
+  one broker account for each sensor. A stolen sensor account can still report false values.
 
 ## License
 

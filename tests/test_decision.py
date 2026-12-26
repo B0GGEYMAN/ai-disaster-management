@@ -30,6 +30,13 @@ def test_missing_probability_is_never_normal():
     assert unknown.as_dict()["probabilities"] == {"flood": None, "wildfire": 0.0}
 
 
+def test_an_estimate_can_raise_a_level_but_not_lower_it():
+    def level(p):
+        return TownRisk("T", {"flood": p}, at_least={"flood": 1}).hazard_levels["flood"]
+
+    assert [level(p) for p in (0.0, 0.3, 0.9)] == [1, 2, 3]
+
+
 def _alert(**changes):
     now = datetime(2026, 8, 20, 14, tzinfo=timezone.utc)
     base = dict(identifier="DEMO-1", hazard="flood", level=3, sent=now,
@@ -78,6 +85,8 @@ def test_warning_does_not_send_a_town_to_a_route_it_does_not_have():
     assert "marked route" in some and "Alder Ford: no safe road" in some and "Brookmere" not in some
     none = instruction(cut_off)
     assert "marked route" not in none and "Alder Ford, Brookmere: no safe road" in none
+    doubtful = instruction([cut_off[0], replace(routed, warning="the fire may reach this road")])
+    assert "Brookmere: the fire may reach this road" in doubtful
 
 
 def _empty():
@@ -106,6 +115,23 @@ def test_route_changes_when_fire_blocks_the_road():
     assert after.path != before.path and after.minutes > before.minutes
     everywhere = np.ones_like(fire)
     assert plan_evacuation(region, [(town, 1)], flood, everywhere, 0)[0].shelter is None
+
+
+def test_an_assumed_fire_may_not_take_away_the_last_road():
+    """Eight winds that cannot blow together close more roads than any real one."""
+    region, flood, nothing = _empty()
+    town = region.places["T5"]
+    ring = region.disc(town.x, town.y, 4) & ~region.disc(town.x, town.y, 3)
+
+    def route(fire, now, **options):
+        return plan_evacuation(region, [(town, 1)], flood, fire, 0, (flood, now, 0), **options)[0]
+
+    assert route(ring, nothing).shelter is None
+    doubtful = route(ring, nothing, fire_is_assumed=True)
+    assert doubtful.shelter and "may reach this road" in doubtful.warning
+    assert route(ring, ring, fire_is_assumed=True).shelter is None  # it burns there now
+    certain = route(nothing, nothing, fire_is_assumed=True)
+    assert certain.shelter and certain.warning is None
 
 
 def test_bridge_is_open_until_water_reaches_the_deck():

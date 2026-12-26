@@ -7,6 +7,7 @@ import numpy as np
 
 from ..region import Place, Region, Road
 
+FIRE_UNKNOWN = "the fire may reach this road, because the wind is unknown"
 ORIGIN_RADIUS_KM = 1.2  # a town leaves *before* impact, so its own cells do not trap it
 
 
@@ -20,6 +21,7 @@ class Route:
     people: int
     starts_in_hazard: bool = False
     reason: str | None = None  # why there is no shelter: "no_road" or "shelters_full"
+    warning: str | None = None  # what is uncertain about the road
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
@@ -95,7 +97,8 @@ def shortest_paths(region: Region, usable: list[Road], start: str):
 
 def plan_evacuation(region: Region, towns: list[tuple[Place, float]], flood: np.ndarray,
                     fire: np.ndarray, flood_depth_m: float,
-                    now: tuple[np.ndarray, np.ndarray, float] | None = None) -> list[Route]:
+                    now: tuple[np.ndarray, np.ndarray, float] | None = None,
+                    fire_is_assumed: bool = False) -> list[Route]:
     """Send each town to its fastest reachable shelter that still has room.
 
     ``towns`` holds (place, priority); higher priority chooses first. Towns are not split,
@@ -105,16 +108,26 @@ def plan_evacuation(region: Region, towns: list[tuple[Place, float]], flood: np.
     ``flood``, ``fire`` and ``flood_depth_m`` are what may come; near the town they are ignored,
     because it leaves before they arrive. ``now`` holds the same three for what is already
     there, which closes a road everywhere.
+
+    ``fire_is_assumed`` says that ``fire`` was made without weather, from winds in all directions,
+    which cannot blow together. A town that finds no road is then planned again with only the present
+    fire, and its route carries a warning.
     """
     room = {s.id: s.shelter_capacity for s in region.shelters}
     routes = []
     for town, _ in sorted(towns, key=lambda t: -t[1]):
-        usable = [r for r in region.roads
-                  if blocked_reason(region, r, flood, fire, flood_depth_m, town) is None
-                  and (now is None or blocked_reason(region, r, *now) is None)]
-        best, prev = shortest_paths(region, usable, town.id)
+        attempts = [(fire, None)]
+        if fire_is_assumed:
+            attempts.append((now[1], FIRE_UNKNOWN))
+        for avoid, warning in attempts:
+            usable = [r for r in region.roads
+                      if blocked_reason(region, r, flood, avoid, flood_depth_m, town) is None
+                      and (now is None or blocked_reason(region, r, *now) is None)]
+            best, prev = shortest_paths(region, usable, town.id)
+            options = [s for s in room if s in best and room[s] >= town.population]
+            if options:
+                break
         inside = bool((flood | fire)[region.disc(town.x, town.y, ORIGIN_RADIUS_KM)].any())
-        options = [s for s in room if s in best and room[s] >= town.population]
         if not options:
             reason = "shelters_full" if any(s in best for s in room) else "no_road"
             routes.append(
@@ -130,5 +143,5 @@ def plan_evacuation(region: Region, towns: list[tuple[Place, float]], flood: np.
                                 region.places[a].y - region.places[b].y))
                  for a, b in zip(path, path[1:]))
         routes.append(Route(town.id, goal, path, round(best[goal], 1), round(km, 1),
-                            town.population, inside))
+                            town.population, inside, warning=warning))
     return routes

@@ -5,6 +5,9 @@ const $ = (id) => document.getElementById(id);
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const LEVEL_COLOURS = ["--normal", "--advisory", "--watch", "--warning"].map(css);
 const pct = (p) => (p === null ? "no data" : p < 0.005 ? "0%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
+/* Without weather the fire spreads with an assumed wind. Every value that rests on it says so. */
+const assumed = (state) => (state.wildfire.wind_note ? "cautious assumption" : "");
+const firePct = (p, state) => pct(p) + (p !== null && assumed(state) ? ` (${assumed(state)})` : "");
 
 function svg(tag, attrs = {}, parent, text) {
   const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -245,7 +248,7 @@ function drawMap(region, state, layers) {
     const [dx, dy, anchor] = LABEL_AT[t.id] || [18, -3, "start"];
     label(g, x + dx, y + dy, t.name, { "text-anchor": anchor });
     label(g, x + dx, y + dy + 15, r.level_name, { "text-anchor": anchor, "font-size": 12, "font-weight": 500 });
-    tip(g, `${t.name}, population ${t.population.toLocaleString("en")}\nFlood ${pct(r.probabilities.flood)}, wildfire ${pct(r.probabilities.wildfire)}, shaking ${pct(r.probabilities.earthquake)}`);
+    tip(g, `${t.name}, population ${t.population.toLocaleString("en")}\nFlood ${pct(r.probabilities.flood)}, wildfire ${firePct(r.probabilities.wildfire, state)}, shaking ${pct(r.probabilities.earthquake)}`);
   }
 
   const toggles = [["flood", "Flood forecast", true], ["fire", "Fire spread", true], ["quake", "Earthquake", true],
@@ -272,12 +275,13 @@ function legend(target, items) {
 const swatch = (attrs) => (s) => svg("rect", { width: 24, height: 14, ...attrs }, s);
 const strokeKey = (attrs) => (s) => svg("path", { d: "M0 7H24", fill: "none", ...attrs }, s);
 
-function mapLegend() {
+function mapLegend(state) {
+  const label = assumed(state) && `, ${assumed(state)}`;
   legend($("map-legend"), [
     ["Flood likely (central forecast)", swatch(HAZARD_FILL.floodLikely)],
     ["Flood possible (90th percentile)", swatch(HAZARD_FILL.floodPossible)],
-    ["Fire, 50% or more", swatch(HAZARD_FILL.fireLikely)],
-    ["Fire, 10% or more", swatch(HAZARD_FILL.firePossible)],
+    [`Fire, 50% or more${label}`, swatch(HAZARD_FILL.fireLikely)],
+    [`Fire, 10% or more${label}`, swatch(HAZARD_FILL.firePossible)],
     ["Evacuation route", (s) => { strokeKey({ stroke: "#191919", "stroke-width": 5 })(s); strokeKey({ stroke: "#ffe27a", "stroke-width": 1.8, "stroke-dasharray": "6 4" })(s); }],
     ["Road closed", strokeKey({ stroke: "#191919", "stroke-width": 2, "stroke-dasharray": "3 5" })],
     ["Epicentre", (s) => svg("path", { d: star(12, 7, 7), fill: "var(--quake)" }, s)],
@@ -385,6 +389,7 @@ function panels(state, alerts, region) {
       : r.reason === "shelters_full" ? `: every shelter it can reach is full. Needs room for ${r.people.toLocaleString("en")} people.`
         : `: no open road to a shelter for ${r.people.toLocaleString("en")} people. Needs boats, air lift or local refuge.`);
     if (r.shelter && r.starts_in_hazard) li.append(". Leave before the hazard arrives.");
+    if (r.warning) li.append(`${r.starts_in_hazard ? "" : "."} Uncertain: ${r.warning}.`);
   }
   for (const p of state.resources) {
     const given = Object.entries(p.allocation).map(([t, n]) => `${names[t]} ${n}`).join(", ");
@@ -393,7 +398,7 @@ function panels(state, alerts, region) {
   const towns = [...state.towns].sort((a, b) => b.level - a.level || b.score - a.score);
   table($("towns"), ["Town", "Level", "Flood", "Wildfire", "Strong shaking", "Combined score"],
     towns.map((t) => [t.name, (td) => badge(t.level, t.level_name, td), pct(t.probabilities.flood),
-      pct(t.probabilities.wildfire), pct(t.probabilities.earthquake), t.score.toFixed(2)]), [2, 3, 4, 5]);
+      firePct(t.probabilities.wildfire, state), pct(t.probabilities.earthquake), t.score.toFixed(2)]), [2, 3, 4, 5]);
 
   const q = state.earthquake, w = state.wildfire, v = state.verification, counts = state.ingestion.counts;
   const worst = w.zones.length ? w.zones.reduce((a, b) => (b.fwi > a.fwi ? b : a)) : null; // no zones without weather
@@ -405,12 +410,13 @@ function panels(state, alerts, region) {
     ["Highest fire weather index", worst ? `${worst.fwi}, ${worst.class}` : "No data",
       worst ? `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.` : "No usable weather readings: wildfire risk unknown."],
     ["Mean modelled burn", worst ? `${w.mean_burned_km2} km²` : "No data",
-      worst ? `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.` : "The map shows only what burns now."],
+      worst ? `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.` : w.wind_note],
     ["Sensor messages stored", state.ingestion.stored.toLocaleString("en"),
       `Rejected ${rejected.reduce((s, [, n]) => s + n, 0)}: ${rejected.map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`).join(", ")}.`],
   ];
   if (v.forecast_iou) facts.push(["Flood forecast against satellite", `IoU ${v.forecast_iou.flood_likely.toFixed(2)} likely, ${v.forecast_iou.flood_possible.toFixed(2)} possible`,
     `Simulated pass ${v.hours_after} h later. 1 is a perfect overlap.`]);
+  if (state.flood.rain_note) facts.push(["Flood forecast input", "Estimated", state.flood.rain_note]);
   if (silent.length) facts.push(["Sensors without usable data", String(silent.length),
     `${silent.map(([id, why]) => `${id} ${why}`).join(", ")}. Values that depend on them are estimated or unknown.`]);
   for (const [term, value, note] of facts) {
@@ -431,7 +437,7 @@ async function main() {
   const layers = Object.fromEntries(names.map((n, i) => [n, files[i].features]));
   setProjection(region);
   drawMap(region, state, layers);
-  mapLegend();
+  mapLegend(state);
   drawHydro(state, readings);
   panels(state, alerts.alerts, region);
 }
