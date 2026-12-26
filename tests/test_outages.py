@@ -126,6 +126,15 @@ def test_a_fire_is_not_taken_less_seriously_without_weather(drill_with, tmp_path
     assert "Cautious assumption" not in json.dumps(before)
 
 
+def test_a_town_keeps_its_road_without_weather_but_is_told_about_the_fire(drill_with, tmp_path):
+    fire = _fire_in("T7", tmp_path, 2, 0)
+    states = [drill_with(change, hotspots_csv=fire) for change in (lambda r: r, _no_weather)]
+    before, after = (next(r for r in s["routes"] if r["town"] == "T7") for s in states)
+    assert before["shelter"] and before["warning"] is None
+    assert after["path"] == before["path"] and "may reach this road" in after["warning"]
+    assert "may reach this road" in scenario.format_state(states[1])
+
+
 @pytest.mark.parametrize("days", [1, 30, 1000])  # the last one is all of the record
 def test_risk_of_a_new_fire_is_unknown_without_any_weather_station(drill_with, tmp_path, days):
     state = drill_with(
@@ -158,7 +167,8 @@ def test_router_is_told_that_the_present_river_level_is_unknown(drill_with, monk
     """It must not take silence for low water at a bridge that is close to home."""
     seen, plan = {}, scenario.plan_evacuation
     monkeypatch.setattr(scenario, "plan_evacuation",
-                        lambda *args, now: seen.update(depth=now[2]) or plan(*args, now=now))
+                        lambda *args, now, **options: seen.update(depth=now[2])
+                        or plan(*args, now=now, **options))
     drill_with(lambda r: None if r.sensor == "RIVER-1" else r)
     assert seen["depth"] == float("inf")
 

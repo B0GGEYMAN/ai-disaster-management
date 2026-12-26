@@ -126,6 +126,10 @@ flowchart TB
     real wind of 10, 32 or 40 km/h. With 43 km/h, 3 of 512 town levels were one step lower. The price is
     that it also warns of towns that the real wind would spare. The wind direction is a constant of the
     drill even when the stations work, because none of them measures it.
+  - Eight winds that cannot blow together also close roads together. In 12 of 67 cases a town that had a
+    road with real wind lost it. So a town without a road is planned again with only the present fire
+    closing roads. Its route then says that the fire may reach this road, because the wind is unknown, in
+    the terminal, on the dashboard and in the text of a Warning.
   - *Earthquake* cannot be treated this way. Seismometers only send picks, so eight dead ones look like a
     quiet day. The town notes, the terminal and the dashboard say so.
   - What is there now still counts: a town that is under water at the measured river level, or that has a

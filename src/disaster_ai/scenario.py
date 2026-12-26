@@ -17,7 +17,7 @@ from .config import BANKFULL_M, LEVELS, SEED
 from .decision.cap import Alert, Area, check, to_xml
 from .decision.fusion import TownRisk, level_from_probability
 from .decision.resources import plan_resources
-from .decision.routing import blocked_reason, plan_evacuation
+from .decision.routing import FIRE_UNKNOWN, blocked_reason, plan_evacuation
 from .ingestion.bus import LocalBus
 from .ingestion.csv_loader import load_csv
 from .ingestion.readings import Reading, Validator
@@ -260,6 +260,7 @@ def _alerts(region, risks, polygons, seed, routes) -> list[Alert]:
     """One message per (hazard, level) listing all towns at that level."""
     places = region.places
     cut_off = {r.town for r in routes if r.shelter is None}
+    doubtful = {r.town for r in routes if r.warning}
     alerts = []
     for hazard, advice in _ADVICE.items():
         for level in (3, 2, 1):
@@ -279,6 +280,9 @@ def _alerts(region, risks, polygons, seed, routes) -> list[Alert]:
                 # "the marked route" does not exist for these towns
                 instruction = "" if len(stuck) == len(hit) else instruction + " "
                 instruction += f"{', '.join(stuck)}: no safe road is known. {_NO_ROUTE[hazard]}"
+            unsure = [places[r.town].name for r in hit if r.town in doubtful]
+            if level == 3 and hazard in _NO_ROUTE and unsure:
+                instruction += f" {', '.join(unsure)}: {FIRE_UNKNOWN}."
             alerts.append(Alert(
                 identifier=f"DEMO-{NOW:%Y%m%dT%H%M}-{seed}-{hazard}-{level}", hazard=hazard,
                 level=level, sent=NOW.to_pydatetime(),
@@ -424,7 +428,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     leave = [(places[r.town], r.score) for r in risks
              if max(r.hazard_levels["flood"], r.hazard_levels["wildfire"]) >= 2]
     routes = plan_evacuation(region, leave, flood_possible, fire_zone, depth,
-                             now=(flood_now, ignition, depth_now))
+                             now=(flood_now, ignition, depth_now), fire_is_assumed=not fire_known)
     population = {t.id: t.population for t in region.towns}
     resources = plan_resources(risks, population)
     polygons = {"flood": _hull(flood_likely, region), "wildfire": _hull(fire_zone, region)}
@@ -557,7 +561,8 @@ def format_state(state: dict) -> str:
         lines.append(f"{t['name']:<12}{t['level_name']:<10}{''.join(p)}{t['score']:7.2f}")
     for r in state["routes"]:
         early = ", before impact only" if r["starts_in_hazard"] else ""
-        goal = (f"{' > '.join(r['path'])} ({r['km']} km, {r['minutes']} min{early})" if r["shelter"]
+        doubt = f"; {r['warning']}" if r["warning"] else ""
+        goal = (f"{' > '.join(r['path'])} ({r['km']} km, {r['minutes']} min{early}{doubt})" if r["shelter"]
                 else "NO ROOM in any shelter it can reach: needs another plan"
                 if r["reason"] == "shelters_full" else "NO ROAD ROUTE: needs another plan")
         lines.append(f"evacuate {names[r['town']]}: {goal}")

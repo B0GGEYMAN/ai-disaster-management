@@ -385,6 +385,7 @@ function panels(state, alerts, region) {
       : r.reason === "shelters_full" ? `: every shelter it can reach is full. Needs room for ${r.people.toLocaleString("en")} people.`
         : `: no open road to a shelter for ${r.people.toLocaleString("en")} people. Needs boats, air lift or local refuge.`);
     if (r.shelter && r.starts_in_hazard) li.append(". Leave before the hazard arrives.");
+    if (r.warning) li.append(`${r.starts_in_hazard ? "" : "."} Uncertain: ${r.warning}.`);
   }
   for (const p of state.resources) {
     const given = Object.entries(p.allocation).map(([t, n]) => `${names[t]} ${n}`).join(", ");
