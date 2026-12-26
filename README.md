@@ -35,6 +35,9 @@ python -m pytest
 `simulate`, `train` and `run` take `--seed`, and `--quick` for a small smoke test. Full training took about 45 seconds
 with `OMP_NUM_THREADS=1`, which is worth setting if other jobs keep your cores busy.
 
+Load only models that you trained yourself. `models/models.joblib` is a joblib file, and opening one can run any
+code that is hidden in it. That applies to `evaluate` and `run` with a `--models` folder from someone else.
+
 Optional extras: `.[lstm]` adds a Keras LSTM river model (`evaluate --lstm`), `.[mqtt]` an MQTT adapter for the
 message bus.
 
