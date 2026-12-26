@@ -86,13 +86,20 @@ flowchart TB
   - *Flood* is unknown if the river gauge is silent for more than 6 h, shows the same value 12 times or
     reads too low, or if all rain gauges are silent for more than 2 h. No bridge counts as open then. Up
     to those 2 h, the last reported rain is assumed to go on.
-  - "Too low" means more than 0.3 m below everything the gauge recorded up to a week ago, which is a sign
-    of drift. On eight simulated rivers of two years each, with a 45-day record as in the drill, this never
-    hit a healthy gauge in 133,231 hours. A real record low would cost an Advisory too many.
-  - One gauge cannot show a slow drift. In the default drill a gauge that sinks by 5 cm an hour for three
-    days is found. At 2 cm an hour it is not, and the flood risk of Alder Ford falls from 76% to 38%. An
-    upward drift is not found either and gives false warnings. Only a second river gauge to compare with
-    would show these.
+  - "Too low" is a sign of drift or of a gauge that slipped. A river level is not trusted if it is more
+    than 0.3 m below the record, which is the lowest trusted level older than a week. Levels that are not
+    trusted are not used and never join the record, or a gauge that stays low would soon set its own
+    standard. The first ten days of a record have nothing to be compared with.
+  - A flood lifts a low gauge above its record again, just when it matters: a gauge that is 2 m too low
+    looked fine in 312 of 345 simulated cases with the river above 3 m. So the gauge stays unusable for a
+    week after three bad levels. That leaves 1 of those 345 cases. A repaired gauge comes back by itself
+    after that week. A single wild value has no effect, except that the gauge is unusable while it is the newest.
+  - On eight simulated rivers of two years each this never hit a healthy gauge (138,972 hours). A real
+    record low would cost some days of needless Advisory.
+  - One gauge cannot show everything. If it is only 1 m too low, 30 of 335 such cases stay unnoticed. A
+    drift of 1 cm an hour for three days is found in the default drill, but half of that is not found with
+    drill seed 7: the flood risk of Alder Ford falls from 56% to 43%. An upward drift is never found and
+    gives false warnings. Only a second river gauge to compare with would show these.
   - *One or two silent rain gauges* must not look like dry weather. A missing hour always takes the mean of
     the gauges that did report for it. Every town note says "Rain estimated from 1 of 3 gauges", and no
     town is below Advisory for floods, if a gauge is silent now, missed 6 or more of the last 72 h (as far

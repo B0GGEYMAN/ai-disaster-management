@@ -5,6 +5,7 @@ exercise fusion, routing and allocation. Such a coincidence is not a realistic f
 """
 
 import json
+from collections import deque
 from datetime import timedelta
 from pathlib import Path
 
@@ -54,7 +55,8 @@ WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
 MAX_AGE_H = {"river": 6, "rain": 2, "weather": 24}
 RAIN_GAP_H = 6  # hours a rain gauge may miss of those the model adds up; single lost messages are normal
 FROZEN_READINGS = 12  # a live river gauge jitters, so this many equal values mean a stuck one
-TOO_LOW_M = 0.3  # a river gauge this far below all of its record up to a week ago has drifted
+TOO_LOW_M = 0.3  # a river level this far below all of the record up to a week ago is not trusted
+WEEK, SHORTEST_RECORD = pd.Timedelta(days=7), pd.Timedelta(days=10)
 LAYERS = ("river", "roads", "flood_forecast", "flood_observed", "fire_spread", "burned_observed",
           "epicentre", "catalogue")
 
@@ -110,6 +112,27 @@ def _corrupt(readings: list[Reading], seed: int) -> list[tuple[str, str]]:
 
 # --- layer 4: rebuild model inputs from the store -------------------------------------------
 
+def _trusted(stage: pd.Series) -> pd.Series:
+    """Which river levels can be believed: False if more than TOO_LOW_M below the record.
+
+    The record is the lowest trusted level that is older than a week. Levels that are not trusted
+    never join it, or a gauge that stays too low would soon set its own standard. Of three trusted
+    levels only the middle one joins, so a single wild value at the start of the record, where there
+    is nothing to compare it with, does no harm either.
+    """
+    record, waiting, last, trusted = np.inf, deque(), deque(maxlen=3), []
+    for time, level in stage.items():
+        while waiting and waiting[0][0] <= time - WEEK:
+            record = min(record, waiting.popleft()[1])
+        good = time - stage.index[0] < SHORTEST_RECORD or level >= record - TOO_LOW_M
+        trusted.append(good)
+        if good:
+            last.append(level)
+            if len(last) == 3:
+                waiting.append((time, sorted(last)[1]))
+    return pd.Series(trusted, stage.index, dtype=bool)
+
+
 def _unusable_sensors(store: Store) -> dict[str, str]:
     """Sensors with no trustworthy recent reading: id -> 'silent', 'frozen' or 'too low'."""
     out = {}
@@ -124,9 +147,10 @@ def _unusable_sensors(store: Store) -> dict[str, str]:
                 and len({r["value"] for r in recent[0]}) == 1:
             out[s.id] = "frozen"
         elif s.kind == "river":
-            stage = store.series(s.id, "stage_m")
-            past = stage[stage.index <= NOW - pd.Timedelta(days=7)]
-            if stage.iloc[-1] < past.min() - TOO_LOW_M:  # False without a record that old
+            # A flood lifts a low gauge above its record again, just when it matters most. So after
+            # three bad values (one may be a glitch) it stays unusable for a week.
+            bad = ~_trusted(store.series(s.id, "stage_m"))
+            if bad.iloc[-1] or bad[bad.index > NOW - WEEK].sum() >= 3:
                 out[s.id] = "too low"
     return out
 
@@ -136,7 +160,8 @@ def _hydro_from_store(store: Store, unusable: dict[str, str]) -> tuple[pd.DataFr
 
     A reading counts for the nearest full hour.
     """
-    cols = {"stage_m": store.series("RIVER-1", "stage_m")}
+    stage = store.series("RIVER-1", "stage_m")
+    cols = {"stage_m": stage[_trusted(stage)]}
     cols |= {f"rain_{k}_mm": store.series(f"RAIN-{k.upper()}", "rain_mm") for k in "abc"}
     index = pd.date_range(NOW - pd.Timedelta(hours=HYDRO_HOURS - 1), NOW, freq="h", name="time")
     hydro = pd.DataFrame({c: s.groupby(s.index.round("h")).last() for c, s in cols.items()})

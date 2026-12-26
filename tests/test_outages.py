@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from disaster_ai import scenario
@@ -197,16 +198,81 @@ def test_a_river_gauge_that_drifts_downwards_is_not_believed(drill_with):
     assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
 
 
-@pytest.mark.parametrize("below, reason", [(0.29, {}), (0.31, {"RIVER-1": "too low"})])
-def test_a_river_only_just_below_its_record_is_still_believed(tmp_path, below, reason):
+def _river(tmp_path, change):
+    """A store with 45 days of river levels passed through ``change(hours before NOW, level)``.
+
+    The river falls from 1.5 m to 1.0 m and rises by 3 m in the last day.
+    """
     store = scenario.Store(tmp_path / "t.sqlite")
-    readings = [scenario.Reading("RIVER-1", "stage_m", NOW - h * HOUR, 1.0 + h % 3) for h in range(1, 400)]
-    # Lower values of the last week do not count: they may be part of the drift.
-    readings += [scenario.Reading("RIVER-1", "stage_m", NOW - 1800, 0.2),
-                 scenario.Reading("RIVER-1", "stage_m", NOW, 1.0 - below)]
-    store.insert(readings)
-    unusable = scenario._unusable_sensors(store)
-    assert {k: v for k, v in unusable.items() if k == "RIVER-1"} == reason
+    levels = [(h, 1.0 + 0.5 * h / 1080 + 3.0 * max(24 - h, 0) / 24) for h in range(1080)]
+    store.insert(scenario.Reading("RIVER-1", "stage_m", NOW - h * HOUR, change(h, level))
+                 for h, level in levels)
+    return store
+
+
+@pytest.mark.parametrize("days", [1, 8, 30])
+def test_a_low_river_gauge_does_not_become_its_own_record(tmp_path, days):
+    """2 m too low, so it reads 2 m in a flood of 4 m, which is above its record again."""
+    store = _river(tmp_path, lambda h, level: level - 2 if h < 24 * days else level)
+    assert scenario._unusable_sensors(store)["RIVER-1"] == "too low"
+
+
+@pytest.mark.parametrize("days", [8, 30])
+def test_the_drill_does_not_believe_a_gauge_that_has_long_been_low(drill_with, days):
+    state = drill_with(lambda r: scenario.Reading(r.sensor, r.variable, r.time, r.value - 2)
+                       if r.sensor == "RIVER-1" and r.time > NOW - days * 24 * HOUR else r)
+    assert state["sensors_without_data"] == {"RIVER-1": "too low"}
+    assert all(t["hazard_levels"]["flood"] == 1 for t in state["towns"])
+
+
+def test_a_drift_of_one_centimetre_an_hour_is_found_after_five_days(tmp_path):
+    """Compared with the day before, it would look like a falling river."""
+    start = (5 + 1) * 24  # five days before the river rises
+    store = _river(tmp_path, lambda h, level: level - 0.01 * max(start - h, 0))
+    assert scenario._unusable_sensors(store)["RIVER-1"] == "too low"
+
+
+@pytest.mark.parametrize("hours", [20, 480, 1000, 1079])  # the last two: too early for a comparison
+def test_one_wild_value_does_no_harm(tmp_path, hours):
+    glitch = _river(tmp_path, lambda h, level: -1.9 if h == hours else level)
+    assert "RIVER-1" not in scenario._unusable_sensors(glitch)
+    if hours < 800:
+        assert scenario._hydro_from_store(glitch, {})[0]["stage_m"].min() >= 1  # the model never sees it
+    low_as_well = tmp_path / "low"
+    low_as_well.mkdir()
+    store = _river(low_as_well, lambda h, level: -1.9 if h == hours else level - 2 * (h < 72))
+    assert scenario._unusable_sensors(store)["RIVER-1"] == "too low"
+
+
+def test_the_newest_value_is_not_used_if_it_is_wild(tmp_path):
+    store = _river(tmp_path, lambda h, level: 0.6 if h == 0 else level)
+    assert scenario._unusable_sensors(store)["RIVER-1"] == "too low"
+
+
+@pytest.mark.parametrize("days, back", [(8, True), (6, False)])
+def test_a_repaired_river_gauge_is_used_again_after_a_week(tmp_path, days, back):
+    """A storm lifts a low gauge above its record too, so one good value is no proof of a repair."""
+    store = _river(tmp_path, lambda h, level: level - 2 if 24 * days < h < 24 * 20 else level)
+    assert ("RIVER-1" not in scenario._unusable_sensors(store)) is back
+
+
+@pytest.mark.parametrize("below, trusted", [(0.29, True), (0.31, False)])
+def test_a_level_only_just_below_the_record_is_still_trusted(below, trusted):
+    time = pd.date_range("2026-01-01", periods=20 * 24, freq="h", tz="UTC")
+    stage = pd.Series(np.where(np.arange(len(time)) < 320, 2.0, 1.9), time)  # 1.9 m for under a week
+    stage.iloc[-1] = 2.0 - below
+    assert scenario._trusted(stage).iloc[-1] == trusted
+
+
+def test_a_healthy_river_gauge_is_always_trusted():
+    for seed in range(3):
+        stage = scenario.simulate_hydrology(2 * 8766, seed)["stage_m"].dropna()
+        assert scenario._trusted(stage).all()
+
+
+def test_a_record_of_less_than_ten_days_is_not_judged():
+    time = pd.date_range("2026-01-01", periods=9 * 24, freq="h", tz="UTC")
+    assert scenario._trusted(pd.Series(np.linspace(6, 1, len(time)), time)).all()  # after a flood
 
 
 def test_an_impossible_time_does_not_stop_the_drill(drill_with):
