@@ -56,7 +56,8 @@ p = p0 (1 + f_fuel) exp(c V cos(a)) exp(0.078 slope_deg) / distance
 ```
 
 `V` is wind speed in m/s and `a` the angle between wind and spread. `p0`, `c` and the time step were set
-by hand. Repeating the run 40 times gives a burn probability map.
+by hand. Repeating the run 40 times gives a burn probability map. Without any wind reading, the drill
+takes the highest value of eight such maps, with 40 km/h wind in eight directions.
 
 ## Earthquake
 

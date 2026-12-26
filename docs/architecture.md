@@ -97,9 +97,16 @@ flowchart TB
     it never does. A real gauge that rounds to 1 cm may repeat a value for 12 h in dry weather: on the
     simulated river, in 5% of all hours with 3 mm of noise and in 42% without any. The result is an
     Advisory too many. `FROZEN_READINGS` in `scenario.py` has to be raised for such a gauge.
-  - *Wildfire* is unknown if every weather station has been silent for more than 24 h. Routes then avoid
-    only what burns now, because the spread cannot be modelled. If some stations report, a silent one
-    takes their mean for that day.
+  - *Wildfire*: if some weather stations report, a silent one takes their mean for that day. If every
+    station has been silent for more than 24 h, the risk of a new fire is unknown. The spread of a fire
+    that burns already is then modelled with a cautious assumption: 40 km/h wind, once in each of eight
+    directions, and the highest value counts for each cell. The map, the levels, the routes and the fire
+    engines all use it, and the town notes say so. In the default drill Eastfell, 3 km from the fire,
+    stays at Watch with 14 fire engines. It used to drop to Advisory with none.
+  - Those 40 km/h are a judgement, not a calculated value. The highest noon wind in the simulated record of
+    the default drill is 43 km/h, and stronger wind would carry a fire further. The assumption warns of
+    towns that the real wind would spare. The wind direction is a constant of the drill even when the
+    stations work, because none of them measures it.
   - *Earthquake* cannot be treated this way. Seismometers only send picks, so eight dead ones look like a
     quiet day. The town notes, the terminal and the dashboard say so.
   - What is there now still counts: a town that is under water at the measured river level, or that has a

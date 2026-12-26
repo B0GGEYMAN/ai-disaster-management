@@ -405,7 +405,7 @@ function panels(state, alerts, region) {
     ["Highest fire weather index", worst ? `${worst.fwi}, ${worst.class}` : "No data",
       worst ? `Zone ${worst.zone}. Modelled ignition chance today ${pct(worst.ignition_probability)}.` : "No usable weather readings: wildfire risk unknown."],
     ["Mean modelled burn", worst ? `${w.mean_burned_km2} km²` : "No data",
-      worst ? `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.` : "The map shows only what burns now."],
+      worst ? `Over ${w.hours} h with ${w.wind_kmh} km/h wind, 40 runs of an uncalibrated spread model.` : w.wind_note],
     ["Sensor messages stored", state.ingestion.stored.toLocaleString("en"),
       `Rejected ${rejected.reduce((s, [, n]) => s + n, 0)}: ${rejected.map(([k, n]) => `${k.replaceAll("_", " ")} ${n}`).join(", ")}.`],
   ];

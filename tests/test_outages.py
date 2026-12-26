@@ -33,12 +33,19 @@ def _strict_json(path):
     return json.loads(path.read_text("utf-8"), parse_constant=refuse)
 
 
-def _fire_in(town, folder):
-    """Hotspot file with a fire in each of the four raster cells that meet at the town."""
+def _no_weather(r):
+    return None if r.sensor.startswith("WX") and r.time > NOW - 24 * HOUR else r
+
+
+def _fire_in(town, folder, east=0.0, north=0.0):
+    """Hotspot file with a fire in each of the four raster cells that meet at the town.
+
+    ``east`` and ``north`` move the fire away from the town, in km.
+    """
     place, path = scenario.demo_region().places[town], folder / "hotspots.csv"
     rows = ["latitude,longitude,acq_date,acq_time,frp"]
     for dx, dy in ((-0.2, -0.2), (-0.2, 0.2), (0.2, -0.2), (0.2, 0.2)):
-        lon, lat = scenario.to_lonlat(place.x + dx, place.y + dy)
+        lon, lat = scenario.to_lonlat(place.x + east + dx, place.y + north + dy)
         rows.append(f"{lat},{lon},2026-08-20,1300,50")
     path.write_text("\n".join(rows))
     return path
@@ -102,22 +109,39 @@ def test_weather_stations_may_start_a_day_late(drill_with, drill):
     assert state["wildfire"]["wind_kmh"] == drill[1]["wildfire"]["wind_kmh"]
 
 
+@pytest.mark.parametrize("town, east, north", [("T5", 0.75, -1.3), ("T6", 0.75, -1.3)])
+def test_a_fire_is_not_taken_less_seriously_without_weather(drill_with, tmp_path, town, east, north):
+    fire = _fire_in(town, tmp_path, east, north)
+    before, after = (drill_with(change, hotspots_csv=fire) for change in (lambda r: r, _no_weather))
+    levels = [{t["town"]: t["hazard_levels"]["wildfire"] for t in s["towns"]} for s in (before, after)]
+    assert levels[0][town] >= 2
+    assert all(levels[1][t] >= levels[0][t] for t in levels[0])
+    engines = next(p for p in after["resources"] if p["hazard"] == "wildfire")["allocation"]
+    assert engines[town] > 0
+    note = next(t for t in after["towns"] if t["town"] == town)["notes"]["wildfire"]
+    assert "Cautious assumption: 40 km/h wind" in note
+    assert "Cautious assumption" in scenario.format_state(after)
+    assert "Cautious assumption" not in json.dumps(before)
+
+
 @pytest.mark.parametrize("days", [1, 30, 1000])  # the last one is all of the record
-def test_wildfire_risk_is_unknown_without_any_weather_station(drill_with, tmp_path, days):
+def test_risk_of_a_new_fire_is_unknown_without_any_weather_station(drill_with, tmp_path, days):
     state = drill_with(
         lambda r: None if r.sensor.startswith("WX") and r.time > NOW - days * 24 * HOUR else r)
-    for town in state["towns"]:
+    towns = {t["name"]: t for t in state["towns"]}
+    assert towns.pop("Eastfell")["hazard_levels"]["wildfire"] >= 1  # 3 km from the default fire
+    for town in towns.values():
         assert town["probabilities"]["wildfire"] is None
         assert town["hazard_levels"]["wildfire"] == 1 and town["level"] >= 1
         assert "unknown" in town["notes"]["wildfire"]
     fire = state["wildfire"]
     assert fire["zones"] == [] and fire["wind_kmh"] is None and fire["mean_burned_km2"] is None
     assert _strict_json(tmp_path / "state.json") == state
-    (alert,) = (tmp_path / "cap").glob("*wildfire-*.xml")
+    (alert,) = (tmp_path / "cap").glob("*wildfire-1.xml")
     xml = alert.read_text("utf-8")
-    assert alert.name.endswith("wildfire-1.xml") and check(xml) == []
+    assert check(xml) == []
     assert "wildfire risk unknown" in xml and "<value>unknown</value>" in xml
-    assert "wildfire: no usable weather readings, risk unknown" in scenario.format_state(state)
+    assert "risk of a new fire unknown" in scenario.format_state(state)
 
 
 def test_nobody_is_routed_through_a_fire_that_burns_at_home(drill_with, tmp_path, monkeypatch):

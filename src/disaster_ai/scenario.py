@@ -43,7 +43,10 @@ FIRE_DAYS = 172  # 1 March to 19 August, plus today
 FIRE_AT = (47.0, 10.0)  # km
 FIRE_HOURS = 12
 PASS_HOURS = 12  # satellite pass after NOW, for verification
-WIND_TO_DEG = 330.0
+WIND_TO_DEG = 330.0  # a constant of the drill: no station measures the direction
+# Wind to assume while no weather station reports: a judgement, not a calculated value. The highest
+# noon wind in the simulated record of the default drill is 43 km/h.
+CAUTIOUS_WIND_KMH = 40.0
 WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
 # Age in hours at which a sensor counts as silent. Seismometers only speak when they pick a wave.
 # Rain: the shortest totals the flood model reads cover 1 h and 3 h. Once three hours are missing at
@@ -174,6 +177,19 @@ def _picks_from_store(store: Store) -> list[Pick]:
             t = time - NOW.timestamp()
             picks.append(Pick(i, t, t + delay, ratio, tuple(pv)))
     return picks
+
+
+def _burn_probability(region, ignition: np.ndarray, wind: float, seed: int) -> np.ndarray:
+    """Chance that each cell burns within FIRE_HOURS.
+
+    If the wind is unknown (NaN), take the highest value of eight runs with a strong wind, each in
+    another direction.
+    """
+    cases = [(wind, WIND_TO_DEG)]
+    if np.isnan(wind):
+        cases = [(CAUTIOUS_WIND_KMH, WIND_TO_DEG + turn) for turn in range(0, 360, 45)]
+    return np.max([simulate_spread(region.fuel, region.dem, ignition, speed, to_deg, FIRE_HOURS,
+                                   seed=seed).mean(axis=0) for speed, to_deg in cases], axis=0)
 
 
 # --- layer 6 helpers ------------------------------------------------------------------------
@@ -309,9 +325,10 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
     for x, y in hotspots:
         ignition[region.cell(x, y)] = True
     wind = float(today.loc["Z02", "wind_kmh"]) if fire_known else np.nan
-    # Without weather the spread is unknown: 0 hours leave only the cells that burn now.
-    burn_p = simulate_spread(region.fuel, region.dem, ignition, wind, WIND_TO_DEG,
-                             FIRE_HOURS if fire_known else 0, seed=seed).mean(axis=0)
+    burn_p = _burn_probability(region, ignition, wind, seed)
+    wind_note = None if fire_known else (
+        f"Cautious assumption: {CAUTIOUS_WIND_KMH:.0f} km/h wind in any direction, because no weather "
+        "station reports.")
 
     # 5 intelligence: earthquake
     estimate = early_warning(_picks_from_store(store), STATIONS_XY, models["magnitude"])
@@ -341,7 +358,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
             flood_p = np.nan  # dry now, but nobody can say for how long
         fire_p = float(burn_p[near].max())
         if not fire_known and level_from_probability(fire_p) == 0:
-            fire_p = np.nan  # not burning now, but nobody can say for how long
+            fire_p = np.nan  # a new fire may start, and nobody can say how likely that is
         probs = {"flood": flood_p, "wildfire": fire_p, "earthquake": 0.0}
         notes = {
             "flood": f"{flood_p:.0%} chance of water in low parts of town within 12 h."
@@ -352,6 +369,8 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
         }
         if rain_note:
             notes["flood"] += f" {rain_note}"
+        if wind_note and np.isfinite(fire_p):
+            notes["wildfire"] += f" {wind_note}"
         if estimate:
             r = float(np.sqrt((t.x - estimate.x) ** 2 + (t.y - estimate.y) ** 2 + estimate.depth**2))
             shaking = expected_intensity(estimate.magnitude, r)
@@ -432,7 +451,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
                               hydro_true["stage_true"].loc[NOW:].items()]},
         "wildfire": {
             "hours": FIRE_HOURS, "wind_kmh": wind if fire_known else None,
-            "wind_to_deg": WIND_TO_DEG,
+            "wind_to_deg": WIND_TO_DEG if fire_known else None, "wind_note": wind_note,
             "mean_burned_km2": round(float(burn_p.sum()) * region.grid.cell_km**2, 1)
             if fire_known else None,
             "zones": [{"zone": z, "fwi": round(float(r.fwi), 1), "class": danger_class(r.fwi),
@@ -490,7 +509,8 @@ def format_state(state: dict) -> str:
         lines.append(f"wildfire: highest FWI {worst['fwi']} ({worst['class']}) in {worst['zone']}; "
                      f"mean modelled burn {w['mean_burned_km2']} km2 in {w['hours']} h")
     else:
-        lines.append("wildfire: no usable weather readings, risk unknown")
+        lines.append("wildfire: no usable weather readings, risk of a new fire unknown")
+        lines.append(f"  {w['wind_note']}")
     q = state["earthquake"]
     lines.append("earthquake: no event detected; silent seismometers would look the same"
                  if q is None else
