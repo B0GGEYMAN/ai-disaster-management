@@ -93,7 +93,8 @@ flowchart TB
   - A flood lifts a low gauge above its record again, just when it matters: a gauge that is 2 m too low
     looked fine in 312 of 345 simulated cases with the river above 3 m. So the gauge stays unusable for a
     week after three bad levels. That leaves 1 of those 345 cases. A repaired gauge comes back by itself
-    after that week. A single wild value has no effect, except that the gauge is unusable while it is the newest.
+    after that week. A single wild value has no effect, except that the gauge is unusable while it is the
+    newest.
   - On eight simulated rivers of two years each this never hit a healthy gauge (138,972 hours). A real
     record low would cost some days of needless Advisory.
   - One gauge cannot show everything. If it is only 1 m too low, 30 of 335 such cases stay unnoticed. A
@@ -107,13 +108,13 @@ flowchart TB
     the flood risk of Alder Ford in the default drill used to fall from 76% to as little as 7%. Now it
     stays between 71% and 77%. With drill seed 7 and the same models it is 56% with all gauges, and still
     falls to 40% in the worst case. A storm that passes only over silent gauges remains invisible.
-  - *A blocked rain gauge* keeps reporting 0, which looks exactly like dry weather. Nothing here notices
-    it: with two gauges blocked for 24 h, the flood risk of Alder Ford falls from 76% to 6%. Gauges need
-    cleaning, and somebody who compares them with their neighbours after rain.
   - Fewer missing hours are filled without a note, because single messages are always lost. With 1% of
     them lost, a note for every gap put Alder Ford at a needless Advisory in 86 to 88% of all hours. Now it
     is 0% in three simulations of two years, and 16 to 17% with the gauge outages of the simulator, which
     last up to 8 h. The price: 9 of 1,288 hours that deserve at least an Advisory show Normal.
+  - *A blocked rain gauge* keeps reporting 0, which looks exactly like dry weather. Nothing here notices
+    it: with two gauges blocked for 24 h, the flood risk of Alder Ford falls from 76% to 6%. Gauges need
+    cleaning, and somebody who compares them with their neighbours after rain.
   - A river that is really steady can look like a frozen gauge. The simulated gauge has 3 cm of noise, so
     it never does. A real gauge that rounds to 1 cm may repeat a value for 12 h in dry weather: on the
     simulated river, in 5% of all hours with 3 mm of noise and in 42% without any. The result is an
