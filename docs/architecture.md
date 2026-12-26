@@ -215,6 +215,8 @@ service = IngestService(bus, Store("live.sqlite"), validator, batch=1)  # store 
   ```
 - **Time.** Readings more than 5 minutes ahead of the clock or older than the record (`max_age_s`) are
   refused. A time far in the past used to stop the processing.
+- **A database that cannot be written**, for example because it is locked, does not stop the service. It logs
+  the error, keeps up to 100,000 readings and tries again with the next batch.
 - **What remains.** Whoever steals the account of a sensor can still send plausible false values for it. They
   can also fill the disk with invented times inside the record, because there is no limit on the number of
   readings. Compare neighbouring sensors, limit the message rate at the broker and withdraw a stolen

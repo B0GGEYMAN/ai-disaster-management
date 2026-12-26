@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import sys
 from types import SimpleNamespace
 
@@ -102,15 +103,14 @@ def test_mqtt_adapter_subscribes_again_after_a_reconnect():
     assert calls == ["sensors/#", "sensors/#"]
 
 
-def _live_service(tmp_path, now=lambda: NOW):
+def _live_service(tmp_path, now=lambda: NOW, batch=1):
     """(send, service, store): ingestion behind the MQTT adapter with a stand-in client."""
     client, store = SimpleNamespace(subscribe=lambda p, qos: None), Store(tmp_path / "t.sqlite")
-    service = IngestService(MqttBus(client=client), store, _validator(now))
+    service = IngestService(MqttBus(client=client), store, _validator(now), batch)
 
     def send(topic, reading):
         payload = reading.to_json().encode()
         client.on_message(client, None, SimpleNamespace(topic=topic, payload=payload))
-        service.flush()
 
     return send, service, store
 
@@ -132,6 +132,56 @@ def test_a_live_service_follows_the_clock(tmp_path):
         clock[0] = NOW + 3600 * hour
         send("sensors/RIVER-1/stage_m", Reading("RIVER-1", "stage_m", clock[0], 2.0))
     assert service.counts == {"accepted": 3} and store.count() == 3
+
+
+def _reading(i):
+    return Reading("RIVER-1", "stage_m", NOW - 3600 * i, 2.0)
+
+
+@pytest.fixture
+def broken_store(tmp_path, monkeypatch):
+    """(send, service, store, attempts, repair) with batches of 2 and a locked database."""
+    send, service, store = _live_service(tmp_path, batch=2)
+    insert, attempts = store.insert, []
+
+    def locked(readings):
+        attempts.append(len(readings))
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "insert", locked)
+    return (lambda i: send("sensors/RIVER-1/stage_m", _reading(i)), service, store, attempts,
+            lambda: monkeypatch.setattr(store, "insert", insert))
+
+
+def test_a_locked_database_does_not_end_the_service(broken_store, caplog):
+    """paho ends its thread when an exception leaves the callback."""
+    send, service, store, attempts, repair = broken_store
+    for i in range(5):
+        send(i)
+    assert attempts == [2, 4]  # once for each new batch, not once for each message
+    assert "database is locked" in caplog.text and store.count() == 0
+    repair()
+    send(5)
+    assert store.count() == 6  # nothing is lost
+
+
+def test_waiting_readings_do_not_fill_the_memory(broken_store, monkeypatch, caplog):
+    monkeypatch.setattr(IngestService, "MAX_WAITING", 6)
+    send, service, store, _, repair = broken_store
+    for i in range(20):
+        send(i)
+    assert "2 oldest dropped" in caplog.text
+    repair()
+    send(20), send(21)
+    times = [r["time"] for r in store.latest("RIVER-1", "stage_m")]
+    assert times == sorted(_reading(i).time for i in range(14, 22))  # the newest arrivals
+
+
+def test_a_last_flush_reports_a_failure(broken_store):
+    send, service, *_ = broken_store
+    send(0)
+    with pytest.raises(sqlite3.Error):
+        service.flush()
 
 
 @pytest.fixture
