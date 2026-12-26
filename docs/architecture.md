@@ -103,10 +103,13 @@ flowchart TB
   - *One or two silent rain gauges* must not look like dry weather. A missing hour always takes the mean of
     the gauges that did report for it. Every town note says "Rain estimated from 1 of 3 gauges", and no
     town is below Advisory for floods, if a gauge is silent now, missed 6 or more of the last 72 h (as far
-    back as the rain totals go), or if no gauge reported for one of these hours. With two gauges silent, the flood risk of Alder Ford in the default drill used to fall from 76%
-    to as little as 7%. Now it stays between 71% and 77%. With drill seed 7 and the same models it is 56%
-    with all gauges, and still falls to 40% in the worst case. A storm that passes only over silent gauges
-    remains invisible.
+    back as the rain totals go), or if no gauge reported for one of these hours. With two gauges silent,
+    the flood risk of Alder Ford in the default drill used to fall from 76% to as little as 7%. Now it
+    stays between 71% and 77%. With drill seed 7 and the same models it is 56% with all gauges, and still
+    falls to 40% in the worst case. A storm that passes only over silent gauges remains invisible.
+  - *A blocked rain gauge* keeps reporting 0, which looks exactly like dry weather. Nothing here notices
+    it: with two gauges blocked for 24 h, the flood risk of Alder Ford falls from 76% to 6%. Gauges need
+    cleaning, and somebody who compares them with their neighbours after rain.
   - Fewer missing hours are filled without a note, because single messages are always lost. With 1% of
     them lost, a note for every gap put Alder Ford at a needless Advisory in 86 to 88% of all hours. Now it
     is 0% in three simulations of two years, and 16 to 17% with the gauge outages of the simulator, which
