@@ -208,6 +208,12 @@ def test_a_river_only_just_below_its_record_is_still_believed(tmp_path, below, r
     assert {k: v for k, v in unusable.items() if k == "RIVER-1"} == reason
 
 
+def test_an_impossible_time_does_not_stop_the_drill(drill_with):
+    state = drill_with(lambda r: scenario.Reading(r.sensor, r.variable, -1e18, r.value)
+                       if r.sensor == "RAIN-A" and r.time == NOW - 5 * HOUR else r)
+    assert state["ingestion"]["counts"]["old_timestamp"] == 1
+
+
 def test_drill_survives_an_empty_store(drill_with, tmp_path):
     state = drill_with(lambda r: None)
     assert state["ingestion"]["stored"] == 0 and state["ingestion"]["counts"]["malformed"] == 1

@@ -78,7 +78,9 @@ Held-out simulated data, seed 42. Full tables, a second seed and the weak spots 
 - FWI day-length tables suit mid northern latitudes and would need changing for India.
 - Hazards are treated as independent. A quake that damages a bridge does not close it here.
 - The routing is greedy, keeps each town together and ignores congestion.
-- The LSTM and the MQTT adapter are optional and have not been used with real data or a real broker.
+- The LSTM and the MQTT adapter are optional and have not been used with real data or a real broker. No
+  command starts the adapter. [How to run it safely](docs/architecture.md#live-sensors-over-mqtt): TLS and
+  one broker account for each sensor. A stolen sensor account can still report false values.
 
 ## License
 

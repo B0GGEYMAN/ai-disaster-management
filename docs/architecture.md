@@ -111,9 +111,10 @@ flowchart TB
     engines all use it, and the town notes say so. In the default drill Eastfell, 3 km from the fire,
     stays at Watch with 14 fire engines. It used to drop to Advisory with none.
   - Those 40 km/h are a judgement, not a calculated value. The highest noon wind in the simulated record of
-    the default drill is 43 km/h, and stronger wind would carry a fire further. The assumption warns of
-    towns that the real wind would spare. The wind direction is a constant of the drill even when the
-    stations work, because none of them measures it.
+    the default drill is 43 km/h. For 64 fires 2 or 4 km from a town, no town got a lower level than with
+    real wind of 10, 32 or 40 km/h. With 43 km/h, 3 of 512 town levels were one step lower. The price is
+    that it also warns of towns that the real wind would spare. The wind direction is a constant of the
+    drill even when the stations work, because none of them measures it.
   - *Earthquake* cannot be treated this way. Seismometers only send picks, so eight dead ones look like a
     quiet day. The town notes, the terminal and the dashboard say so.
   - What is there now still counts: a town that is under water at the measured river level, or that has a
@@ -167,5 +168,36 @@ For a real basin, `region.py` (terrain, river, roads, towns, stations) and `BANK
 must be replaced too. The drill itself always uses the simulated basin, and its forecast expects models
 trained on the same rain gauges.
 
-The MQTT adapter needs `pip install -e ".[mqtt]"` and a broker. It has been tested with a stand-in
-client only, not against a real broker.
+## Live sensors over MQTT
+
+No command starts this. The adapter needs `pip install -e ".[mqtt]"` and a broker, and has been tested with
+a stand-in client only, not with the real `paho-mqtt` package or a real broker. A service would start like
+this:
+
+```python
+bus = MqttBus("broker.example", username="collector", password=os.environ["MQTT_PASSWORD"],
+              ca_file="ca.pem")
+validator = Validator(demo_region().stations, time.time, max_age_s=45 * 86400)
+service = IngestService(bus, Store("live.sqlite"), validator, batch=1)  # store each reading at once
+```
+
+- **Encryption.** `ca_file` turns on TLS (port 8883). Without it only a broker on the same computer is
+  accepted.
+- **One broker account for each sensor.** A sensor sends to `sensors/<id>/<variable>`, and a reading that
+  names another sensor or variable than its topic is refused as `wrong_topic`. This helps only if the
+  broker limits each account to `sensors/<id>/#`. With one shared account, whoever has it can report for
+  every sensor, and the first reading for a time wins. The account of the collector should only read
+  `sensors/#`. In the access file of Mosquitto, with the sensor id as user name (not tried here):
+
+  ```
+  pattern write sensors/%u/#
+
+  user collector
+  topic read sensors/#
+  ```
+- **Time.** Readings more than 5 minutes ahead of the clock or older than the record (`max_age_s`) are
+  refused. A time far in the past used to stop the processing.
+- **What remains.** Whoever steals the account of a sensor can still send plausible false values for it. They
+  can also fill the disk with invented times inside the record, because there is no limit on the number of
+  readings. Compare neighbouring sensors, limit the message rate at the broker and withdraw a stolen
+  account there.

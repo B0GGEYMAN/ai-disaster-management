@@ -1,7 +1,10 @@
 """Publish/subscribe transport: in-process by default, MQTT as an optional adapter."""
 
+import logging
 from collections import defaultdict
 from typing import Callable, Protocol
+
+THIS_COMPUTER = ("127.0.0.1", "::1", "localhost")
 
 Handler = Callable[[str, str], None]  # (topic, payload)
 
@@ -42,24 +45,36 @@ class LocalBus:
 class MqttBus:
     """Same interface over an MQTT broker (needs the ``mqtt`` extra: paho-mqtt >= 2).
 
-    ``client`` may be injected; otherwise a paho client is created and connected.
+    ``client`` may be injected; otherwise a paho client is created and connected. ``ca_file`` holds
+    the certificate that the broker's own one is checked against, and turns on TLS. A broker on another
+    computer is refused without it, because anybody on the way could read and change the messages.
     """
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 1883, client=None):
+    def __init__(self, host: str = "127.0.0.1", port: int | None = None, username: str | None = None,
+                 password: str | None = None, ca_file: str | None = None, client=None):
         self._handlers: list[tuple[str, Handler]] = []
         if client is None:
+            if host not in THIS_COMPUTER and not ca_file:
+                raise ValueError(f"MQTT broker {host} is not on this computer: needs a ca_file for TLS")
             import paho.mqtt.client as mqtt
 
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+            if ca_file:
+                client.tls_set(ca_certs=ca_file)
+            if username:
+                client.username_pw_set(username, password)
             client.on_message, client.on_connect = self._on_message, self._on_connect
-            client.connect(host, port)
+            client.connect(host, port or (8883 if ca_file else 1883))
             client.loop_start()
         else:
             client.on_message, client.on_connect = self._on_message, self._on_connect
         self.client = client
 
-    def _on_connect(self, client, _userdata, _flags, _reason, _properties) -> None:
+    def _on_connect(self, client, _userdata, _flags, reason, _properties) -> None:
         """Subscribe again: the broker forgets a clean session when the connection drops."""
+        if reason != 0:
+            logging.getLogger(__name__).error("MQTT broker refused the connection: %s", reason)
+            return
         for pattern, _ in self._handlers:
             client.subscribe(pattern, qos=1)
 

@@ -12,11 +12,15 @@ class IngestService:
         self._buffer: list[Reading] = []
         bus.subscribe("sensors/#", self._on_message)
 
-    def _on_message(self, _topic: str, payload: str) -> None:
+    def _on_message(self, topic: str, payload: str) -> None:
         try:
             reading = Reading.from_json(payload)
         except ValueError:
             self.validator.counts["malformed"] += 1
+            return
+        if topic != reading.topic:
+            # A broker can limit an account to some topics, but it does not read the message.
+            self.validator.counts["wrong_topic"] += 1
             return
         if self.validator.accept(reading):
             self._buffer.append(reading)

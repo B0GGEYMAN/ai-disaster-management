@@ -93,15 +93,16 @@ def _readings(hydro, fire, picks) -> list[Reading]:
     return out
 
 
-def _corrupt(readings: list[Reading], seed: int) -> list[str]:
-    """Turn readings into messages, adding faults the ingestion layer must catch."""
+def _corrupt(readings: list[Reading], seed: int) -> list[tuple[str, str]]:
+    """Turn readings into (topic, payload), adding faults the ingestion layer must catch."""
     rng = np.random.default_rng([seed, 7])
-    messages = [r.to_json() for r in readings]
+    sent = list(readings)
     if readings:
-        messages += [readings[i].to_json() for i in rng.integers(0, len(readings), 25)]
-    messages += [Reading("RIVER-1", "stage_m", NOW.timestamp() - 1800, 99.0).to_json(),
-                 Reading("RIVER-1", "stage_m", NOW.timestamp() + 86400, 2.0).to_json(),
-                 Reading("GHOST-9", "stage_m", NOW.timestamp(), 2.0).to_json(), "{not json"]
+        sent += [readings[i] for i in rng.integers(0, len(readings), 25)]
+    sent += [Reading("RIVER-1", "stage_m", NOW.timestamp() - 1800, 99.0),
+             Reading("RIVER-1", "stage_m", NOW.timestamp() + 86400, 2.0),
+             Reading("GHOST-9", "stage_m", NOW.timestamp(), 2.0)]
+    messages = [(r.topic, r.to_json()) for r in sent] + [("sensors/RIVER-1/stage_m", "{not json")]
     rng.shuffle(messages)
     return messages
 
@@ -283,11 +284,11 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
 
     # 2 ingestion and 3 storage
     store, bus = Store(out / "drill.sqlite"), LocalBus()
-    validator = Validator(region.stations, NOW.timestamp())
+    validator = Validator(region.stations, NOW.timestamp, max_age_s=(FIRE_DAYS + 1) * 86400)
     service = IngestService(bus, store, validator)
     messages = _corrupt(_readings(hydro_true, fire_true, edge_picks), seed)
-    for message in messages:
-        bus.publish("sensors/raw", message)
+    for topic, payload in messages:
+        bus.publish(topic, payload)
     service.flush()
 
     # 4 processing
