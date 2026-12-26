@@ -41,6 +41,8 @@ class Reading:
         """Parse a message; raises ValueError on anything malformed."""
         try:
             d = json.loads(payload)
+            if isinstance(d["time"], bool) or isinstance(d["value"], bool):
+                raise ValueError("true and false are not numbers")  # float() takes them for 1 and 0
             return cls(str(d["sensor"]), str(d["variable"]), float(d["time"]), float(d["value"]))
         except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
             raise ValueError(f"malformed reading: {exc}") from exc
