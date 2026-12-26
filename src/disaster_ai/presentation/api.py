@@ -1,7 +1,6 @@
 """Flask app over the files written by one drill run. Read-only and local-only."""
 
 import json
-import math
 import re
 from pathlib import Path
 
@@ -29,7 +28,7 @@ def _number(name: str, low: float, high: float, default=None, kind=float):
         value = kind(raw)
     except ValueError:
         abort(400, f"{name} must be a number")
-    if not math.isfinite(value) or not low <= value <= high:
+    if not low <= value <= high:  # also true for NaN and infinity
         abort(400, f"{name} must be between {low} and {high}")
     return value
 
