@@ -93,13 +93,17 @@ flowchart TB
     days is found. At 2 cm an hour it is not, and the flood risk of Alder Ford falls from 76% to 38%. An
     upward drift is not found either and gives false warnings. Only a second river gauge to compare with
     would show these.
-  - *One or two silent rain gauges* must not look like dry weather. A missing hour takes the mean of the
-    gauges that did report for it. If that happened in the last 72 h, which is as far back as the rain
-    totals go, every town note says "Rain estimated from 1 of 3 gauges" and no town is below Advisory for
-    floods. With two gauges silent, the flood risk of Alder Ford in the default drill used to fall from 76%
+  - *One or two silent rain gauges* must not look like dry weather. A missing hour always takes the mean of
+    the gauges that did report for it. Every town note says "Rain estimated from 1 of 3 gauges", and no
+    town is below Advisory for floods, if a gauge is silent now, missed 6 or more of the last 72 h (as far
+    back as the rain totals go), or if no gauge reported for one of these hours. With two gauges silent, the flood risk of Alder Ford in the default drill used to fall from 76%
     to as little as 7%. Now it stays between 71% and 77%. With drill seed 7 and the same models it is 56%
     with all gauges, and still falls to 40% in the worst case. A storm that passes only over silent gauges
     remains invisible.
+  - Fewer missing hours are filled without a note, because single messages are always lost. With 1% of
+    them lost, a note for every gap put Alder Ford at a needless Advisory in 86 to 88% of all hours. Now it
+    is 0% in three simulations of two years, and 16 to 17% with the gauge outages of the simulator, which
+    last up to 8 h. The price: 9 of 1,288 hours that deserve at least an Advisory show Normal.
   - A river that is really steady can look like a frozen gauge. The simulated gauge has 3 cm of noise, so
     it never does. A real gauge that rounds to 1 cm may repeat a value for 12 h in dry weather: on the
     simulated river, in 5% of all hours with 3 mm of noise and in 42% without any. The result is an

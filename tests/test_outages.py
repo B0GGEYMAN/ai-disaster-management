@@ -2,6 +2,7 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from disaster_ai import scenario
@@ -286,7 +287,7 @@ def test_a_missing_rain_hour_takes_the_mean_of_the_gauges_that_reported(tmp_path
     rain = {"RAIN-A": [1, 2, 6], "RAIN-B": [3, None, None], "RAIN-C": [5, 4, None]}  # mm, last 3 h
     store.insert(scenario.Reading(k, "rain_mm", NOW - (2 - i) * HOUR, float(v))
                  for k, values in rain.items() for i, v in enumerate(values) if v is not None)
-    hydro, _ = scenario._hydro_from_store(store)
+    hydro, _ = scenario._hydro_from_store(store, {})
     assert hydro.filter(like="rain").tail(3).to_numpy().tolist() == [[1, 3, 5], [2, 3, 4], [6, 6, 6]]
 
 
@@ -301,6 +302,33 @@ def test_an_estimate_is_never_a_reason_for_normal(drill_with, change, text):
     assert state["sensors_without_data"] == {} and len(state["flood"]["forecasts"]) == 3
     assert all(t["hazard_levels"]["flood"] >= 1 and text in t["notes"]["flood"]
                for t in state["towns"])
+
+
+def _lost(hours):
+    """Drop the readings of RAIN-A for these hours before NOW."""
+    return lambda r: None if r.sensor == "RAIN-A" and (NOW - r.time) / HOUR in hours else r
+
+
+def _one_percent_of_the_rain_lost():
+    rng = np.random.default_rng(0)
+    return lambda r: None if r.sensor.startswith("RAIN") and rng.random() < 0.01 else r
+
+
+@pytest.mark.parametrize("change", [_one_percent_of_the_rain_lost(), _lost(range(10, 60, 10))],
+                         ids=["1% lost", "5 hours lost"])
+def test_a_few_lost_rain_messages_are_filled_without_an_advisory(drill_with, drill, change):
+    """Otherwise 1% of lost messages would mean an Advisory nearly all the time."""
+    state = drill_with(change)
+    assert state["ingestion"]["stored"] < drill[1]["ingestion"]["stored"]
+    assert state["flood"]["rain_note"] is None
+    levels, full = ([t["hazard_levels"]["flood"] for t in s["towns"]] for s in (state, drill[1]))
+    assert levels == full and 0 in levels
+
+
+def test_six_lost_rain_hours_at_one_gauge_count_as_an_outage(drill_with):
+    state = drill_with(_lost(range(10, 70, 10)))
+    assert state["flood"]["rain_note"] == "Rain estimated from 2 of 3 gauges."
+    assert all(t["hazard_levels"]["flood"] >= 1 for t in state["towns"])
 
 
 def test_no_estimate_is_mentioned_when_every_gauge_reports(drill):

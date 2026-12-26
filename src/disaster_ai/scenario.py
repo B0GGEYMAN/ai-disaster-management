@@ -52,6 +52,7 @@ WEATHER = ["temp_c", "rh_pct", "wind_kmh", "rain_mm"]
 # Rain: the shortest totals the flood model reads cover 1 h and 3 h. Once three hours are missing at
 # every gauge both are empty, and the model takes a storm for dry weather.
 MAX_AGE_H = {"river": 6, "rain": 2, "weather": 24}
+RAIN_GAP_H = 6  # hours a rain gauge may miss of those the model adds up; single lost messages are normal
 FROZEN_READINGS = 12  # a live river gauge jitters, so this many equal values mean a stuck one
 TOO_LOW_M = 0.3  # a river gauge this far below all of its record up to a week ago has drifted
 LAYERS = ("river", "roads", "flood_forecast", "flood_observed", "fire_spread", "burned_observed",
@@ -130,8 +131,8 @@ def _unusable_sensors(store: Store) -> dict[str, str]:
     return out
 
 
-def _hydro_from_store(store: Store) -> tuple[pd.DataFrame, str | None]:
-    """Hourly table up to NOW, and a note if part of the rain in it had to be estimated.
+def _hydro_from_store(store: Store, unusable: dict[str, str]) -> tuple[pd.DataFrame, str | None]:
+    """Hourly table up to NOW, and a note if much of the rain in it had to be estimated.
 
     A reading counts for the nearest full hour.
     """
@@ -144,18 +145,18 @@ def _hydro_from_store(store: Store) -> tuple[pd.DataFrame, str | None]:
     # the gauges that did report for that hour. While every gauge is late, but not yet silent,
     # assume that it still rains as last reported.
     rain = [c for c in cols if c != "stage_m"]
-    reported = hydro[rain].notna().sum(axis=1)
+    reported = hydro[rain].tail(max(RAIN_WINDOWS_H)).notna()  # the hours that the model adds up
     mean = hydro[rain].mean(axis=1)
     for c in rain:
         hydro[c] = hydro[c].fillna(mean)
     last = hydro[rain].last_valid_index()
     hydro.loc[last:, rain] = hydro.loc[last:, rain].ffill()
-    fewest = int(reported.tail(max(RAIN_WINDOWS_H)).min())  # in the hours that the model adds up
-    if fewest == len(rain):
-        return hydro, None
+    fewest = int(reported.sum(axis=1).min())
     if fewest == 0:
         return hydro, "Rain estimated: no gauge reported for at least one hour."
-    return hydro, f"Rain estimated from {fewest} of {len(rain)} gauges."
+    if (~reported).sum().max() >= RAIN_GAP_H or any(s.startswith("RAIN") for s in unusable):
+        return hydro, f"Rain estimated from {fewest} of {len(rain)} gauges."
+    return hydro, None
 
 
 def _fire_from_store(store: Store) -> pd.DataFrame:
@@ -293,7 +294,7 @@ def run_scenario(models: dict, out_dir: str | Path, seed: int = SEED,
 
     # 4 processing
     unusable = _unusable_sensors(store)
-    (hydro, rain_note), fire = _hydro_from_store(store), _fire_from_store(store)
+    (hydro, rain_note), fire = _hydro_from_store(store, unusable), _fire_from_store(store)
     today = fire[fire["date"] == NOW.normalize()].set_index("zone")
 
     def none_usable(kind: str) -> bool:
